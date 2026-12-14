@@ -28,11 +28,12 @@ namespace SlimeRancherMultiplayer
         internal float LastReceived { get; private set; }
         internal Vector3 Position { get { return destination; } }
 
-        internal RemoteAvatar(string name)
+        internal RemoteAvatar(string name, bool preview=false)
         {
             root = new GameObject("SRMP player");
             Name=name;
-            motion = BuildRancher();
+            motion = BuildRancher(preview);
+            if(preview)return;
             Hitbox=Contact.Rancher(root);
             var tag = new GameObject("Steam name");
             tag.transform.SetParent(root.transform, false);
@@ -46,10 +47,10 @@ namespace SlimeRancherMultiplayer
             tag.AddComponent<AvatarNameplate>();
         }
 
-        private AvatarMotion BuildRancher()
+        private AvatarMotion BuildRancher(bool preview)
         {
             GameObject template = FindBeatrixTemplate();
-            if (template == null) return BuildFallback();
+            if (template == null) return preview ? null : BuildFallback();
 
             GameObject model = Object.Instantiate(template, root.transform, false);
             model.name = "BeatrixModel";
@@ -88,6 +89,7 @@ namespace SlimeRancherMultiplayer
 
             clothes=model.AddComponent<OutfitVisual>();
             clothes.Bind(model.transform);
+            if(preview)return null;
             AvatarMotion driver = model.AddComponent<AvatarMotion>();
             driver.Bind(root.transform, model.transform, CreateRemoteVacCone(root.transform));
             return driver;
@@ -159,6 +161,15 @@ namespace SlimeRancherMultiplayer
             GameObject menu = GameObject.Find("BeatrixMainMenu");
             if (menu != null) cachedTemplate = menu;
             return cachedTemplate;
+        }
+
+        internal bool HasOutfitModel { get { return clothes!=null; } }
+        internal GameObject PreviewRoot { get { return root; } }
+        internal void PreviewOutfit(byte outfit,int layer)
+        {
+            if(clothes==null)return;
+            clothes.Wear(outfit);
+            SetLayerRecursively(root.transform,layer);
         }
 
         private static void SetLayerRecursively(Transform node, int layer)

@@ -42,7 +42,13 @@ namespace SlimeRancherMultiplayer
             applied=outfit;
             for(int slot=0;slot<4;slot++)
             {
-                if(groups[slot]!=null){groups[slot].SetActive(false);Destroy(groups[slot]);}
+                if(groups[slot]!=null)
+                {
+                    groups[slot].SetActive(false);
+                    foreach(var piece in rig.GetComponentsInChildren<ClothSegment>(true))
+                        piece.RemoveIfOwnedBy(groups[slot]);
+                    Destroy(groups[slot]);
+                }
                 if(fabrics[slot]!=null)Destroy(fabrics[slot]);
                 int choice=Wardrobe.Choice(outfit,slot);
                 if(choice==0)continue;
@@ -58,26 +64,28 @@ namespace SlimeRancherMultiplayer
                 {
                     case 0:
                         foreach(string side in new[]{"l","r"})
-                            Segment(slot,side+"AnkleJ",side+"KneeJ",.05f,choice==1?.24f:.40f,.105f);
+                            Segment(slot,side+"AnkleJ",side+"KneeJ",.05f,choice==1?.31f:.49f,.142f);
                         break;
                     case 1:
-                        Segment(slot,"Spine01J","Spine02J",-.10f,1.35f,.174f);
+                        Segment(slot,"Spine01J","Spine02J",-.18f,1.49f,.224f);
                         foreach(string side in new[]{"l","r"})
-                            Segment(slot,side+"ShoulderJ",side+"ElbowJ",.40f,choice==1?1f:.79f,.083f);
+                            Segment(slot,side+"ShoulderJ",side+"ElbowJ",.22f,choice==1?1.18f:.86f,.116f);
                         break;
                     case 2:
-                        Segment(slot,"MainHipJ","Spine02J",.49f,1.08f,.151f);
+                        Segment(slot,"MainHipJ","Spine02J",.42f,1.29f,.186f);
                         break;
                     case 3:
                         foreach(string side in new[]{"l","r"})
                         {
-                            Segment(slot,side+"HipJ",side+"KneeJ",.08f,1.0f,.106f);
-                            if(choice==1)Segment(slot,side+"KneeJ",side+"AnkleJ",.04f,.78f,.094f);
+                            Segment(slot,side+"HipJ",side+"KneeJ",.04f,choice==1?1f:.65f,.144f);
+                            if(choice==1)Segment(slot,side+"KneeJ",side+"AnkleJ",.04f,.84f,.109f);
                         }
                         break;
                 }
             }
         }
+
+        internal static Color32 Swatch(int slot,int choice){return Colors[slot,choice-1];}
 
         private static readonly Color32[,] Colors={
             {new Color32(97,50,37,255),new Color32(35,51,67,255)},
@@ -98,6 +106,7 @@ namespace SlimeRancherMultiplayer
             var hitbox=piece.GetComponent<Collider>();
             hitbox.enabled=false;
             Destroy(hitbox);
+            piece.layer=rig.gameObject.layer;
             piece.GetComponent<MeshRenderer>().sharedMaterial=fabrics[slot];
             piece.transform.SetParent(from,false);
             var link=piece.AddComponent<ClothSegment>();
@@ -119,6 +128,10 @@ namespace SlimeRancherMultiplayer
         {
             first=from;last=to;visibility=group;start=fromFraction;end=toFraction;radius=width;
             LateUpdate();
+        }
+        internal void RemoveIfOwnedBy(GameObject owner)
+        {
+            if(visibility==owner){gameObject.SetActive(false);Destroy(gameObject);}
         }
         private void LateUpdate()
         {
