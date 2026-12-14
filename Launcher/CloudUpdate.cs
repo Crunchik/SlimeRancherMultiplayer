@@ -145,6 +145,8 @@ internal static partial class Launcher
         }
         static void Read(string path,string key,int max,Stream output)
         {
+            // The .NET Framework launcher can inherit an older system TLS default.
+            ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
             var url = new Uri(Api+path+"?ref=main");
             try
             {
