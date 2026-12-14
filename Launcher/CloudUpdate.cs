@@ -10,14 +10,11 @@ internal static partial class Launcher
 {
     internal sealed class CloudUpdate
     {
-        internal const string Current = "0.9.0";
+        internal const string Current = "0.9.1";
         internal const string Repository = "https://github.com/Crunchik/SlimeRancherMultiplayer";
         private const string Api = "https://api.github.com/repos/Crunchik/SlimeRancherMultiplayer/contents/";
         private const int Limit = 32 * 1024 * 1024;
-        private static readonly byte[] Entropy = Encoding.UTF8.GetBytes("Slime Rancher Multiplayer updater");
         private readonly string cache;
-        private string KeyFile { get { return Path.Combine(cache, "github.dpapi"); } }
-        internal bool Connected { get { return File.Exists(KeyFile); } }
         internal CloudUpdate(string cache){ this.cache = cache; }
 
         internal sealed class ReleaseInfo
@@ -39,26 +36,6 @@ internal static partial class Launcher
                 throw new InvalidDataException("GitHub вернул некорректный список обновлений.");
             return new ReleaseInfo { Version=version, Hash=fields.Groups[2].Value, Bytes=bytes };
         }
-
-        internal ReleaseInfo Connect(string token)
-        {
-            token=token.Trim();
-            if (!Regex.IsMatch(token,@"\Agithub_pat_[a-zA-Z0-9_]{30,300}\z"))
-                throw new InvalidDataException("Нужен fine-grained токен GitHub с доступом Contents: Read-only.");
-            var latest=FetchManifest(token);
-            string staging=KeyFile+"."+Guid.NewGuid().ToString("N");
-            try
-            {
-                var key=Encoding.UTF8.GetBytes(token);
-                try { File.WriteAllBytes(staging, ProtectedData.Protect(key,Entropy,DataProtectionScope.CurrentUser)); }
-                finally { Array.Clear(key,0,key.Length); }
-                if(File.Exists(KeyFile))File.Replace(staging,KeyFile,null);
-                else File.Move(staging,KeyFile);
-            }
-            finally { File.Delete(staging); }
-            return latest;
-        }
-        internal void Disconnect(){ File.Delete(KeyFile); }
 
         internal void Remember(ReleaseInfo release)
         {
@@ -94,15 +71,65 @@ internal static partial class Launcher
             catch(System.ComponentModel.Win32Exception){return false;}
         }
 
-        string ReadToken()
+        internal sealed class AccessUnavailable : IOException
         {
-            if(!Connected)throw new IOException("Подключите GitHub, чтобы проверить приватный репозиторий.");
-            byte[] key;
-            try { key=ProtectedData.Unprotect(File.ReadAllBytes(KeyFile),Entropy,DataProtectionScope.CurrentUser); }
-            catch(CryptographicException){throw new IOException("Данные доступа не открываются. Подключите GitHub снова.");}
-            try { return Encoding.UTF8.GetString(key); }
-            finally { Array.Clear(key,0,key.Length); }
+            internal AccessUnavailable() : base("GitHub недоступен для фоновой проверки. Откройте страницу сборки в браузере.") {}
         }
+
+        static string ReadToken()
+        {
+            string programFiles=Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+            string gh=Path.Combine(programFiles,"GitHub CLI","gh.exe");
+            string token=ReadSession(gh,"auth token --hostname github.com",null);
+            if(IsToken(token))return token;
+            string git=Path.Combine(programFiles,"Git","cmd","git.exe");
+            string credentials=ReadSession(git,"credential-manager get","protocol=https\nhost=github.com\npath=Crunchik/SlimeRancherMultiplayer.git\n\n");
+            if(credentials!=null)
+                foreach(string line in credentials.Split('\n'))
+                    if(line.StartsWith("password=",StringComparison.Ordinal) && IsToken(token=line.Substring(9).Trim()))
+                        return token;
+            throw new AccessUnavailable();
+        }
+
+        private static bool IsToken(string value)
+        {
+            return value!=null && Regex.IsMatch(value,@"\A[A-Za-z0-9_]{20,300}\z");
+        }
+
+        private static string ReadSession(string executable,string arguments,string input)
+        {
+            if(!File.Exists(executable))return null;
+            var options=new ProcessStartInfo(executable,arguments)
+            {
+                UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,
+                RedirectStandardOutput=true,RedirectStandardError=true,
+                WorkingDirectory=Path.GetDirectoryName(executable)
+            };
+            options.EnvironmentVariables["GH_PROMPT_DISABLED"]="1";
+            options.EnvironmentVariables["GCM_INTERACTIVE"]="Never";
+            options.EnvironmentVariables["GIT_TERMINAL_PROMPT"]="0";
+            options.EnvironmentVariables.Remove("GH_DEBUG");
+            options.EnvironmentVariables.Remove("GCM_TRACE");
+            try
+            {
+                using(var process=Process.Start(options))
+                {
+                    if(process==null)return null;
+                    var output=process.StandardOutput.ReadToEndAsync();
+                    var errors=process.StandardError.ReadToEndAsync();
+                    if(input!=null)process.StandardInput.Write(input);
+                    process.StandardInput.Close();
+                    if(!process.WaitForExit(3500)){process.Kill();return null;}
+                    if(process.ExitCode!=0 || !output.Wait(500) || !errors.Wait(500))return null;
+                    string result=output.Result.Trim();
+                    return result.Length<=4096?result:null;
+                }
+            }
+            catch(IOException){return null;}
+            catch(System.ComponentModel.Win32Exception){return null;}
+            catch(InvalidOperationException){return null;}
+        }
+
         internal ReleaseInfo Check(){ return FetchManifest(ReadToken()); }
         static ReleaseInfo FetchManifest(string key)
         {
@@ -202,7 +229,7 @@ internal static partial class Launcher
                     {
                         var status=(int)response.StatusCode;
                         if(status==401 || status==403 || status==404)
-                            throw new IOException("GitHub не дал доступ. Проверьте приглашение в репозиторий, срок токена и право Contents: Read-only.");
+                            throw new AccessUnavailable();
                     }
                 }
                 throw new IOException("Не удалось связаться с GitHub. Проверьте подключение и повторите.");

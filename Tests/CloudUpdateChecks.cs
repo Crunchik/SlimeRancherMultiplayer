@@ -35,8 +35,6 @@ internal static class CloudUpdateChecks
         var stored=Launcher.CloudUpdate.Parse(File.ReadAllText(Path.Combine(args[2],"updates","installed.txt")));
         Check(stored.Hash==original.Hash && stored.Bytes==original.Bytes,"Remembered manifest mismatch");
         Check(!Launcher.CloudUpdate.OpenNewer(args[2]),"Current version should not relaunch itself");
-        Reject(()=>profile.Connect("invalid"));
-        Check(!profile.Connected,"Invalid token was saved");
-        Console.WriteLine("PASS manifest, EXE, tamper rejection, remembered version and token validation");
+        Console.WriteLine("PASS manifest, EXE, tamper rejection, remembered version");
     }
 }

@@ -51,7 +51,7 @@ internal static partial class Launcher
             status.BackColor=Paper;
             FormClosing+=(s,e)=>e.Cancel=busy && e.CloseReason==CloseReason.UserClosing;
             FormClosed+=(s,e)=>{if(Icon!=null)Icon.Dispose();};
-            Shown+=(s,e)=>{UpdateMotion(); if(Opacity>0 && cloud.Connected)CheckCloud(true);};
+            Shown+=(s,e)=>{UpdateMotion(); if(Opacity>0)CheckCloud(true);};
             Resize+=(s,e)=>UpdateMotion();
             Render(0);
         }
@@ -270,6 +270,13 @@ internal static partial class Launcher
             else if(page==2) Settings();
             else if(page==3) Saves();
             else Updates();
+            if(available!=null && page!=4)
+                status.Text="Доступна версия "+available.Version+"   ·   установите её на вкладке «Обновления»";
+            if(available!=null && page!=4)
+            {
+                navigation[4].ForeColor=Pine;
+                navigation[4].Invalidate();
+            }
             content.ResumeLayout();
             if(home)play.Select();else navigation[section].Select();
         }

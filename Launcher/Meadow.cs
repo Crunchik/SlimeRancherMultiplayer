@@ -98,26 +98,31 @@ internal static partial class Launcher
                     var state=g.Save();
                     int w=home?996:207;
                     g.TranslateTransform(32,96);
-                    using(var shape=Round(w,428,24))
+                    using(var artPanel=new Bitmap(w,428))
+                    using(var artGraphics=Graphics.FromImage(artPanel))
                     {
-                        g.SetClip(shape);
+                        artGraphics.TextRenderingHint=System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
+                        artGraphics.InterpolationMode=InterpolationMode.HighQualityBicubic;
                         float sourceHeight=Math.Min(painting.Height,painting.Width*428f/w);
                         float sourceWidth=sourceHeight*w/428f;
                         float left=Math.Min(painting.Width-sourceWidth,painting.Width*.695f-sourceWidth*.5f);
-                        g.DrawImage(painting,new Rectangle(0,0,w,428),left,(painting.Height-sourceHeight)*.50f,sourceWidth,sourceHeight,GraphicsUnit.Pixel);
+                        artGraphics.DrawImage(painting,new Rectangle(0,0,w,428),left,(painting.Height-sourceHeight)*.50f,sourceWidth,sourceHeight,GraphicsUnit.Pixel);
                         if(home)
                         {
                             using(var shade=new LinearGradientBrush(new Rectangle(0,0,996,429),
                                 Color.FromArgb(250,35,25,32),Color.FromArgb(0,35,25,32),0f))
                             {
                                 shade.Blend=new Blend {Positions=new[]{0f,.42f,.75f,1f},Factors=new[]{0f,.26f,1f,1f}};
-                                g.FillRectangle(shade,0,0,996,429);
+                                artGraphics.FillRectangle(shade,0,0,996,429);
                             }
-                            Write(g,"Slime Rancher",28,100,64,Ink,"Trebuchet MS");
-                            Write(g,"Multiplayer",29,169,58,Pine,"Trebuchet MS");
-                            Write(g,"Создайте лобби или найдите друга",33,255,19,Ink);
-                            Write(g,"в игровом меню F8",33,282,19,Ink);
+                            Write(artGraphics,"Slime Rancher",28,100,64,Ink,"Trebuchet MS");
+                            Write(artGraphics,"Multiplayer",29,169,58,Pine,"Trebuchet MS");
+                            Write(artGraphics,"Создайте лобби или найдите друга",33,255,19,Ink);
+                            Write(artGraphics,"в игровом меню F8",33,282,19,Ink);
                         }
+                        using(var brush=new TextureBrush(artPanel,WrapMode.Clamp))
+                        using(var shape=Round(w,428,24))
+                            g.FillPath(brush,shape);
                     }
                     g.Restore(state);
                 }
