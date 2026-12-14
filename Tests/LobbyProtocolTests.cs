@@ -112,8 +112,11 @@ internal static class LobbyProtocolTests
         Check(!TeamFrame.TryDecode(state.Encode(),false,out copy),"negative coins denied");
         for(int i=0;i<23;i++) if(TeamFrame.Index(TeamFrame.Id(i))!=i)throw new Exception("upgrade index");
         WorldFrame p;
-        var pose=new WorldFrame{Session=1,Kind=WorldMessage.Pose,Region=1};
-        Check(WorldFrame.TryDecode(WorldFrame.Encode(pose),out p) && p.Region==1,"region roundtrip");
+        var pose=new WorldFrame{Session=1,Kind=WorldMessage.Pose,Region=1,Outfit=0x65};
+        Check(WorldFrame.TryDecode(WorldFrame.Encode(pose),out p) && p.Region==1 && p.Outfit==0x65,"region and outfit roundtrip");
+        pose.Outfit=3;
+        Check(!WorldFrame.TryDecode(WorldFrame.Encode(pose),out p),"undefined outfit option rejected");
+        pose.Outfit=0;
         pose.Region=5;
         Check(!WorldFrame.TryDecode(WorldFrame.Encode(pose),out p),"unknown region rejected");
         pose.Kind=WorldMessage.Inventory;pose.Count=100;pose.Species=4;
@@ -121,7 +124,7 @@ internal static class LobbyProtocolTests
         EntityFrame entity;
         Check(EntityFrame.TryDecode(EntityFrame.Encode(1,1,1,2,new EntityState[0],0,0,50,true,4),out entity) && entity.Region==4 && entity.Part==1 && entity.Reliable,"snapshot distinguishes regions");
         Check(!EntityFrame.TryDecode(EntityFrame.Encode(1,1,0,1,new EntityState[0],0,0,50,true,5),out entity),"invalid snapshot region");
-        Console.WriteLine("PASS 13 team and region checks");
+        Console.WriteLine("PASS 14 team, region and outfit checks");
     }
 
     private static void CheckRecovery()

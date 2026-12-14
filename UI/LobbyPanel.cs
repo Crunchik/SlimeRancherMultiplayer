@@ -23,7 +23,8 @@ namespace SlimeRancherMultiplayer
         private string chatNotice;
         private PanelTheme theme;
         private CursorLockMode priorCursor;
-        private bool priorCursorVisible;
+        private bool priorCursorVisible, priorForcedCursor, priorUtilityLock;
+        private vp_FPInput playerInput;
         private SRInput capturedInput;
         private bool focusOnOpen;
         private readonly List<string> focusOrder = new List<string>();
@@ -32,7 +33,7 @@ namespace SlimeRancherMultiplayer
         private Action menuAction;
         private readonly List<LobbyMember> roster = new List<LobbyMember>();
         private float refreshPeersAt;
-        private enum Page { Ranch, Players, Chat }
+        private enum Page { Ranch, Players, Chat, Wardrobe }
         private Page page;
         private string lastHeading;
         private float statusChangedAt, pageChangedAt, openedAt;
@@ -74,7 +75,7 @@ namespace SlimeRancherMultiplayer
             string[] args = Environment.GetCommandLineArgs();
             int pack = Array.IndexOf(args, "-srmp-pack");
             if (pack >= 0 && pack + 1 < args.Length && System.Text.RegularExpressions.Regex.IsMatch(args[pack+1], "^[A-F0-9]{16}$"))
-                LobbyProtocol.Marker = "srmp/11-" + args[pack+1];
+                LobbyProtocol.Marker = "srmp/12-" + args[pack+1];
             russified = PlayerPrefs.GetInt("SRMP.ru", Application.systemLanguage == SystemLanguage.Russian ? 1 : 0) != 0;
             reduceMotion = PlayerPrefs.GetInt("SRMP.reduceMotion", 0) != 0;
             LobbyProtocol.TryReadLaunchLobby(args, out launchLobby);
@@ -177,18 +178,20 @@ namespace SlimeRancherMultiplayer
                     previewFrame=Time.frameCount+22;
                 }
                 if (Time.frameCount < previewFrame) return;
-                if (previewStage < 5)
+                if (previewStage < 6)
                 {
                     if (previewStage == 3 && (!focusOrder.Contains("new") || !focusOrder.Contains("resume") || !focusOrder.Contains("invite")))
                         throw new Exception("missing host controls");
                     if (previewStage == 4 && !focusOrder.Contains("join-ranch")) throw new Exception("missing guest controls");
+                    if (previewStage == 5 && (!focusOrder.Contains("prev-0") || !focusOrder.Contains("next-3")))
+                        throw new Exception("missing wardrobe controls");
                     if (page == Page.Chat && (!focusOrder.Contains("chat") || !focusOrder.Contains("send")))
                         throw new Exception("missing chat controls");
                     ScreenCapture.CaptureScreenshot(previewPath + (previewStage==0 ? "" : "."+previewStage+".png"));
                     previewFrame=Time.frameCount+8;
                     StartCoroutine(AfterPreviewFrame(()=> {
                         previewStage++;
-                        page=previewStage<3 ? (Page)previewStage : Page.Ranch;
+                        page=previewStage<3 ? (Page)previewStage : previewStage==5?Page.Wardrobe:Page.Ranch;
                         focusOnOpen=true;
                     }));
                     return;
@@ -351,7 +354,7 @@ namespace SlimeRancherMultiplayer
                     previewAvatar = new RemoteAvatar("Rancher");
                     modelTime = Time.realtimeSinceStartup;
                     previewPose = new WorldFrame { X=feet.x,Y=feet.y,Z=feet.z,Yaw=eye.eulerAngles.y+218,
-                        Pitch=6, Flags=PoseFlags.Grounded|PoseFlags.Vacuuming };
+                        Outfit=0x65, Pitch=6, Flags=PoseFlags.Grounded|PoseFlags.Vacuuming };
                     previewAvatar.Apply(previewPose,modelTime);
                     EntityMirrors.CreateVisual(smokeHen,Identifiable.Id.HEN).transform.SetPositionAndRotation(
                         center - eye.right*0.88f,Quaternion.Euler(0,eye.eulerAngles.y+158,0));
@@ -388,6 +391,9 @@ namespace SlimeRancherMultiplayer
                         localAnimator == null || !localAnimator.GetBool("vacMode") || !localAnimator.GetBool("active")))
                         throw new Exception("guest held input failed to start suction");
                     var model = GameObject.Find("SRMP player").transform;
+                    if(model.GetComponentsInChildren<ClothSegment>().Length<5)
+                        throw new Exception("network outfit did not create its clothing parts");
+                    Debug.Log("[SRMP SMOKE] outfit decoded and fitted to the animated rancher");
                     var aim = Quaternion.AngleAxis(previewPose.Pitch,model.right) * model.forward;
                     if (Vector3.Dot(aim,remote.transform.parent.forward) < .98f)
                         throw new Exception("vacuum direction does not follow aim");
@@ -431,7 +437,10 @@ namespace SlimeRancherMultiplayer
                         return;
                     }
                     previewMap.Clear();
-                    Map.Instance.mapUI.Close();
+                    GameplayMenus.ToggleMapOnPress(Map.Instance,false);
+                    if(GameplayMenus.ToggleMapOnPress(Map.Instance,true))
+                        throw new Exception("map binding did not close the open map");
+                    Debug.Log("[SRMP SMOKE] map closes on its opening control");
                     RanchSession.MapTest(false);
                 }
                 previewAvatar.Remove();
@@ -485,9 +494,28 @@ namespace SlimeRancherMultiplayer
                 : "isolated world save failed");
         }
 
-        private static void TestCoopWorld(SceneContext scene)
+        private void TestCoopWorld(SceneContext scene)
         {
             RanchSession.ProbeTime(scene.TimeDirector);
+            RanchSession.ProbeSharedAchievement(scene);
+            if(!Application.isBatchMode)
+            {
+                var cursorDriver=scene.Player.GetComponentInChildren<vp_FPInput>();
+                if(cursorDriver==null)throw new Exception("no gameplay cursor driver");
+                var old=cursorDriver.MouseCursorForced;
+                SetVisible(true);
+                if(!cursorDriver.MouseCursorForced || vp_Utility.LockCursor)
+                    throw new Exception("game still captures the overlay mouse");
+                SetVisible(false);
+                if(cursorDriver.MouseCursorForced!=old)throw new Exception("cursor state did not restore");
+                var tabby=Identifiable.Id.TABBY_SLIME;
+                var loaded=EntityMirrors.CreateVisual(GameContext.Instance.LookupDirector.GetPrefab(tabby),tabby);
+                if(loaded.GetComponentInChildren<SpriteRenderer>()!=null ||
+                    loaded.transform.Find("SRMP 3D placeholder")!=null || loaded.GetComponentInChildren<MeshRenderer>()==null)
+                    throw new Exception("Tabby did not use a game mesh");
+                Destroy(loaded);
+                Debug.Log("[SRMP SMOKE] Tabby prefab built its 3D appearance; F8 cursor acquired and restored");
+            }
             var position=scene.Player.transform.position;
             var remote=new RemoteAvatar("Coop");
             remote.Apply(new WorldFrame{X=position.x+2,Y=position.y,Z=position.z,Region=0},Time.realtimeSinceStartup);
@@ -766,6 +794,14 @@ namespace SlimeRancherMultiplayer
                 if (capturedInput != null) capturedInput.SetInputMode(SRInput.InputMode.NONE, GetInstanceID());
                 priorCursor = Cursor.lockState;
                 priorCursorVisible = Cursor.visible;
+                priorUtilityLock=vp_Utility.LockCursor;
+                var scene=SceneContext.Instance;
+                playerInput=scene==null || scene.Player==null?null:scene.Player.GetComponentInChildren<vp_FPInput>();
+                if(playerInput!=null)
+                {
+                    priorForcedCursor=playerInput.MouseCursorForced;
+                    scene.TimeDirector.EnableCursor(playerInput);
+                }
                 Cursor.lockState = CursorLockMode.None;
                 Cursor.visible = true;
                 focusOnOpen = true;
@@ -775,6 +811,12 @@ namespace SlimeRancherMultiplayer
             {
                 if (capturedInput != null) capturedInput.ClearInputMode(GetInstanceID());
                 capturedInput = null;
+                if(playerInput!=null)
+                {
+                    playerInput.MouseCursorForced=priorForcedCursor;
+                    vp_Utility.LockCursor=priorUtilityLock;
+                }
+                playerInput=null;
                 Cursor.lockState = priorCursor;
                 Cursor.visible = priorCursorVisible;
                 pendingAction = null;
@@ -814,19 +856,21 @@ namespace SlimeRancherMultiplayer
 
         private void DrawNavigation()
         {
-            GUILayout.BeginArea(new Rect(24,112,180,162));
+            GUILayout.BeginArea(new Rect(24,100,180,213));
             DrawTab(Page.Ranch,L("Ранчо","Ranch"));
             GUILayout.Space(4);
             DrawTab(Page.Players,L("Игроки","Players"));
             GUILayout.Space(4);
             DrawTab(Page.Chat,L("Чат","Chat"));
+            GUILayout.Space(4);
+            DrawTab(Page.Wardrobe,L("Одежда","Wardrobe"));
             GUILayout.EndArea();
         }
 
         private void DrawFooter()
         {
             if(ranch!=null && ranch.IsRunning)
-                GUI.Label(new Rect(28,276,180,44),L("Время идёт, пока открыто меню","Time runs while menus are open"),theme.StatusText);
+                GUI.Label(new Rect(28,302,180,30),L("Время идёт, пока открыто меню","Time runs while menus are open"),theme.StatusText);
             GUILayout.BeginArea(new Rect(24,332,180,44));
             GUILayout.BeginHorizontal();
             if(DrawButton("motion",reduceMotion?L("Без анимации","Motion off"):L("С анимацией","Motion on"),theme.Tool,GUILayout.Width(128),GUILayout.Height(36)))
@@ -860,7 +904,35 @@ namespace SlimeRancherMultiplayer
             }
             else if (page == Page.Ranch) { DrawHero(); DrawActions(); }
             else if (page == Page.Players) DrawPlayers();
-            else DrawChat();
+            else if (page == Page.Chat) DrawChat();
+            else DrawWardrobe();
+        }
+
+        private void DrawWardrobe()
+        {
+            GUILayout.Label(L("Одежда", "Wardrobe"),theme.HeroTitle);
+            GUILayout.Label(L("Выбранную одежду увидят другие игроки.","Other players see your outfit."),theme.Small);
+            GUILayout.Space(16);
+            string[] labels={L("Ботинки","Boots"),L("Кофта","Jacket"),L("Футболка","Shirt"),L("Штаны","Trousers")};
+            string[,] names={
+                {L("Оригинал","Original"),L("Кожаные","Leather"),L("Высокие","Tall")},
+                {L("Оригинал","Original"),L("Полевой зелёный","Field green"),L("Глиняный","Clay")},
+                {L("Оригинал","Original"),L("Песочная","Sand"),L("Голубая","Sky")},
+                {L("Оригинал","Original"),L("Рабочие","Workwear"),L("Шорты","Shorts")}
+            };
+            for(int i=0;i<4;i++)
+            {
+                int slot=i;
+                GUILayout.Label(labels[i],theme.Section);
+                GUILayout.BeginHorizontal();
+                if(Button("prev-"+i,"‹",false,GUILayout.Width(52),GUILayout.Height(42)))
+                    menuAction=()=>Wardrobe.Change(slot,-1);
+                GUILayout.Label(names[i,Wardrobe.Choice(Wardrobe.Selected,i)],theme.Body,GUILayout.Width(222),GUILayout.Height(42));
+                if(Button("next-"+i,"›",false,GUILayout.Width(52),GUILayout.Height(42)))
+                    menuAction=()=>Wardrobe.Change(slot,1);
+                GUILayout.EndHorizontal();
+                GUILayout.Space(5);
+            }
         }
 
         private void DrawTab(Page destination, string label)

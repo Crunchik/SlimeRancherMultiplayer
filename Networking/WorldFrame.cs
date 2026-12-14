@@ -22,7 +22,7 @@ namespace SlimeRancherMultiplayer
         internal uint Sequence, Stamp;
         internal float X, Y, Z, Yaw, VX, VY, VZ;
         internal sbyte Pitch;
-        internal byte Flags, Region;
+        internal byte Flags, Region, Outfit;
         internal double WorldTime;
         internal long Actor;
         internal short Species;
@@ -51,6 +51,7 @@ namespace SlimeRancherMultiplayer
                     writer.Write(frame.Flags);
                     writer.Write(frame.Stamp);
                     writer.Write(frame.Region);
+                    writer.Write(frame.Outfit);
                 }
                 if (frame.Kind == WorldMessage.Clock) writer.Write(frame.WorldTime);
                 if (frame.Kind == WorldMessage.Pull) writer.Write(frame.Actor);
@@ -77,7 +78,7 @@ namespace SlimeRancherMultiplayer
                 && kind != WorldMessage.Currency && kind != WorldMessage.Refresh) return false;
             int expected = kind == WorldMessage.Inventory ? 24
                 : kind == WorldMessage.Release ? 27
-                : kind == WorldMessage.Pose ? 56
+                : kind == WorldMessage.Pose ? 57
                 : kind == WorldMessage.Currency ? 13
                 : (kind == WorldMessage.Clock || kind == WorldMessage.Pull) ? 17 : 9;
             if (bytes.Length != expected) return false;
@@ -126,6 +127,8 @@ namespace SlimeRancherMultiplayer
                 frame.Flags = reader.ReadByte();
                 frame.Stamp = reader.ReadUInt32();
                 frame.Region = reader.ReadByte();
+                frame.Outfit = reader.ReadByte();
+                if((frame.Outfit & (frame.Outfit>>1) & 0x55)!=0)return false;
                 if(frame.Region>4)return false;
                 return WithinBounds(frame.X, 20000) && WithinBounds(frame.Y, 20000) && WithinBounds(frame.Z, 20000)
                     && WithinBounds(frame.Yaw, 360)

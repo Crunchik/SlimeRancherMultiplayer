@@ -57,20 +57,33 @@ namespace SlimeRancherMultiplayer
         {
             if(active!=null && Live)active.map.Draw(__instance,active.avatars);
         }
-        private static void Earn(Achievement achievement,bool __result)
+        private static readonly System.Reflection.MethodInfo AwardPopup=AccessTools.Method(typeof(AchievementsDirector),"MaybeShowPopup");
+        private static bool receivedAwards;
+        private static void Earn(AchievementsDirector __instance,Achievement achievement,bool __result)
         {
-            if(!Live || !__result || (uint)achievement>=TeamFrame.AwardCount)return;
+            if(!Live || (uint)achievement>=TeamFrame.AwardCount)return;
+            if(!__result)
+            {
+                // AwardAchievement may be called for a profile award the rancher already owns.
+                var trackers=AccessTools.Field(typeof(AchievementsDirector),"trackers").GetValue(__instance) as System.Collections.IDictionary;
+                object tracker=trackers==null?null:trackers[achievement];
+                if(tracker==null || !(bool)AccessTools.Method(tracker.GetType(),"Reached").Invoke(tracker,null))return;
+            }
             ulong bit=1UL<<(int)achievement;
             if((awards&bit)!=0)return;
             awards|=bit;
             if(GuestVacuumActive)unsent|=bit;
+            RefreshAwardViews(bit,false);
         }
         // Only decorate the game's achievement list. The team ledger is stored in
         // the ranch, never assigned to another player's Steam or personal profile.
         private static void DrawAchievement(Achievement achievement,GameObject __result)
         {
             if(!Live || (uint)achievement>=TeamFrame.AwardCount || (awards&(1UL<<(int)achievement))==0)return;
-            var t=__result.transform;
+            MarkAward(__result.transform);
+        }
+        private static void MarkAward(Transform t)
+        {
             t.Find("Complete").GetComponent<Image>().enabled=true;
             t.Find("Icon").GetComponent<Image>().color=Color.white;
             t.Find("InfoPanel/Progress").gameObject.SetActive(false);
@@ -84,7 +97,23 @@ namespace SlimeRancherMultiplayer
                 total++;
                 if(SceneContext.Instance.AchievementsDirector.HasAchievement(a) || ((awards>>(int)a)&1)!=0)earned++;
             }
-            __instance.overallText.text=earned+" / "+total;
+            __instance.overallText.text=GameContext.Instance.MessageDirector.GetBundle("ui").Get("m.achieve_overall_progress",earned,total);
+        }
+        private static void RefreshAwardViews(ulong changed,bool showPopup)
+        {
+            if(changed==0 || SceneContext.Instance==null)return;
+            var director=SceneContext.Instance.AchievementsDirector;
+            foreach(var ui in UnityEngine.Object.FindObjectsOfType<AchievementsUI>())
+            {
+                var list=ui.achievementListPanel.transform;
+                foreach(Achievement award in Enum.GetValues(typeof(Achievement)))
+                    if((changed&(1UL<<(int)award))!=0 && (int)award<list.childCount)MarkAward(list.GetChild((int)award));
+                DrawTotal(ui);
+            }
+            if(!showPopup || director==null)return;
+            foreach(Achievement award in Enum.GetValues(typeof(Achievement)))
+                if((changed&(1UL<<(int)award))!=0 && !director.HasAchievement(award))
+                    AwardPopup.Invoke(director,new object[]{award});
         }
         private static bool Buy(PersonalUpgradeUI __instance,Upgrade upgrade)
         {
@@ -127,7 +156,10 @@ namespace SlimeRancherMultiplayer
             var before=Team(s,f.Session);
             var model=s.GameModel.GetPlayerModel();
             model.currency=f.Balance;
+            ulong newAwards=f.Awards&~awards;
             awards=f.Awards|unsent;
+            RefreshAwardViews(newAwards,receivedAwards);
+            receivedAwards=true;
             unsent&=~f.Awards;
             for(int i=0;i<23;i++)
             {
@@ -149,7 +181,14 @@ namespace SlimeRancherMultiplayer
             if(s==null || s.PlayerState==null)return;
             if(!transport.IsListening){if(f.Action==TeamAction.State)ApplyTeam(s,f);return;}
             if(!bags.ContainsKey(sender))return;
-            if(f.Action==TeamAction.Earned){awards|=1UL<<f.Item;return;}
+            if(f.Action==TeamAction.Earned)
+            {
+                ulong bit=1UL<<f.Item;
+                ulong changed=bit&~awards;
+                awards|=bit;
+                RefreshAwardViews(changed,true);
+                return;
+            }
             RemoteAvatar buyer;
             float next,now=Time.realtimeSinceStartup;
             if(f.Action!=TeamAction.Purchase || !avatars.TryGetValue(sender,out buyer) || !buyer.Here ||
@@ -178,6 +217,43 @@ namespace SlimeRancherMultiplayer
                 for(byte i=0;i<TeamFrame.AwardCount;i++)
                     if((unsent&(1UL<<i))!=0)transport.SendTeam(new TeamFrame{Session=session,Action=TeamAction.Earned,Item=i});
                 repeatTeam=now+2;
+            }
+        }
+        internal static void ProbeSharedAchievement(SceneContext scene)
+        {
+            if(Application.isBatchMode)return;
+            liveTest=true;
+            var oldAwards=awards;
+            var oldReceived=receivedAwards;
+            GameObject panel=null;
+            try
+            {
+                var award=Achievement.FEED_SLIMES_CHICKENS;
+                ulong bit=1UL<<(int)award;
+                awards &= ~bit;
+                var state=Team(scene,91);
+                receivedAwards=true;
+                panel=UnityEngine.Object.Instantiate(scene.AchievementsDirector.achievementsPanelPrefab);
+                var view=panel.GetComponent<AchievementsUI>();
+                var completion=view.achievementListPanel.transform.GetChild((int)award).Find("Complete").GetComponent<Image>();
+                bool personal=scene.AchievementsDirector.HasAchievement(award);
+                if(!personal && completion.enabled)throw new Exception("reward unexpectedly marked before snapshot");
+                state.Awards|=bit;
+                TeamFrame decoded;
+                if(!TeamFrame.TryDecode(state.Encode(),false,out decoded))throw new Exception("reward snapshot rejected");
+                ApplyTeam(scene,decoded);
+                if(!completion.enabled || scene.AchievementsDirector.HasAchievement(award)!=personal)
+                    throw new Exception("shared award UI did not apply independently of Steam");
+                if(!personal && UnityEngine.Object.FindObjectOfType<AchievementAwardUI>()==null)
+                    throw new Exception("no in-game achievement notification");
+                Debug.Log("[SRMP SMOKE] incoming award updates the open list and displays an in-game toast");
+            }
+            finally
+            {
+                if(panel!=null)UnityEngine.Object.Destroy(panel);
+                awards=oldAwards;
+                receivedAwards=oldReceived;
+                liveTest=false;
             }
         }
         internal static void MapTest(bool enabled){liveTest=enabled;}

@@ -108,6 +108,7 @@ namespace SlimeRancherMultiplayer
             doors.Reset();
             active=this;
             awards=unsent=0;
+            receivedAwards=false;
             lastTeam=new TeamFrame();
             nextTeam=repeatTeam=0;
             session = token;
@@ -206,7 +207,7 @@ namespace SlimeRancherMultiplayer
                     Player = transport.IsListening ? SteamUser.GetSteamID().m_SteamID : 0,
                     Sequence = ++sequence, Stamp = (uint)(now * 1000f), X = position.x, Y = position.y, Z = position.z,
                     Yaw = player.eulerAngles.y, VX = velocity.x, VY = velocity.y, VZ = velocity.z,
-                    Region=(byte)scene.RegionRegistry.GetCurrentRegionSetId(), Pitch = pitch, Flags = flags });
+                    Outfit=Wardrobe.Selected, Region=(byte)scene.RegionRegistry.GetCurrentRegionSetId(), Pitch = pitch, Flags = flags });
                 nextPose = now + 0.04f;
             }
 

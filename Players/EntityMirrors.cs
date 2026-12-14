@@ -318,8 +318,59 @@ namespace SlimeRancherMultiplayer
             var root = new GameObject("SRMP " + species);
             Contact.Animal(root,prefab,species);
             var assets = root.AddComponent<ReplicaResources>();
-            int visible = 0;
-            if (prefab != null && !Application.isBatchMode)
+            int visible = !Application.isBatchMode ? CopyRenderers(prefab,root,assets) : 0;
+            if(visible==0 && !Application.isBatchMode && Identifiable.IsSlime(species))
+            {
+                var lookup=GameContext.Instance.LookupDirector;
+                var source=lookup.GetPrefab(species);
+                if(source!=null && source.GetComponentInChildren<SlimeAppearanceApplicator>(true)!=null)
+                {
+                    var staging=new GameObject("SRMP appearance staging");
+                    staging.SetActive(false);
+                    try
+                    {
+                        var preview=UnityEngine.Object.Instantiate(source,staging.transform,false);
+                        foreach(var script in preview.GetComponentsInChildren<MonoBehaviour>(true))
+                            if(!(script is SlimeAppearanceApplicator) && !(script is RubberBoneEffect))
+                                UnityEngine.Object.DestroyImmediate(script);
+                        foreach(var collider in preview.GetComponentsInChildren<Collider>(true))collider.enabled=false;
+                        foreach(var rb in preview.GetComponentsInChildren<Rigidbody>(true))
+                        {rb.isKinematic=true;rb.detectCollisions=false;}
+                        foreach(var audio in preview.GetComponentsInChildren<AudioSource>(true))
+                        {audio.playOnAwake=false;audio.enabled=false;}
+                        preview.SetActive(true);
+                        staging.SetActive(true);
+                        visible=CopyRenderers(preview,root,assets);
+                    }
+                    catch(System.Exception error)
+                    {
+                        if(missingVisuals.Add(species))Debug.LogWarning("[SRMP] Slime model unavailable for "+species+": "+error.Message);
+                    }
+                    finally{staging.SetActive(false);UnityEngine.Object.Destroy(staging);}
+                }
+            }
+            if(visible==0 && !Application.isBatchMode)
+            {
+                var shape=GameObject.CreatePrimitive(Identifiable.IsPlort(species)?PrimitiveType.Cube:PrimitiveType.Sphere);
+                shape.name="SRMP 3D placeholder";
+                shape.GetComponent<Collider>().enabled=false;
+                UnityEngine.Object.Destroy(shape.GetComponent<Collider>());
+                shape.transform.SetParent(root.transform,false);
+                shape.transform.localScale=Identifiable.IsSlime(species)?new Vector3(.86f,.69f,.86f):Vector3.one*.36f;
+                var material=new Material(shape.GetComponent<MeshRenderer>().sharedMaterial);
+                material.color=Identifiable.IsSlime(species)?new Color(.83f,.44f,.56f):new Color(.85f,.66f,.38f);
+                shape.GetComponent<MeshRenderer>().sharedMaterial=material;
+                assets.Materials.Add(material);
+            }
+            return root;
+        }
+
+        private static readonly HashSet<Identifiable.Id> missingVisuals=new HashSet<Identifiable.Id>();
+
+        private static int CopyRenderers(GameObject prefab,GameObject root,ReplicaResources assets)
+        {
+            int visible=0;
+            if (prefab != null)
             {
                 foreach (Renderer source in prefab.GetComponentsInChildren<Renderer>(!prefab.activeInHierarchy))
                 {
@@ -367,21 +418,7 @@ namespace SlimeRancherMultiplayer
                     visible++;
                 }
             }
-            if (visible == 0)
-            {
-                var icon = GameContext.Instance.LookupDirector.GetIcon(species);
-                if (icon != null)
-                {
-                    var child = new GameObject("Species icon");
-                    child.transform.SetParent(root.transform,false);
-                    var sprite = child.AddComponent<SpriteRenderer>();
-                    sprite.sprite = icon;
-                    float size = Identifiable.IsSlime(species) ? 0.95f : 0.65f;
-                    child.transform.localScale = Vector3.one * size / Mathf.Max(icon.bounds.size.y,0.01f);
-                    child.AddComponent<AvatarNameplate>();
-                }
-            }
-            return root;
+            return visible;
         }
 
         private static Transform CopyMeshTransform(Transform parent, Transform prefab, Transform source)

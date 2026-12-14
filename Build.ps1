@@ -17,7 +17,7 @@ $srml = Join-Path $SrmlReferencePath 'SRML.dll'
 $managedReferences = @(
     'mscorlib.dll', 'System.dll', 'System.Core.dll',
     'Assembly-CSharp.dll', 'Assembly-CSharp-firstpass.dll', 'InControl.dll',
-    'UnityEngine.UI.dll', 'UnityEngine.UIModule.dll', 'Unity.TextMeshPro.dll', 'UnityEngine.ParticleSystemModule.dll', 'UnityEngine.CoreModule.dll', 'UnityEngine.AnimationModule.dll', 'UnityEngine.IMGUIModule.dll', 'UnityEngine.InputLegacyModule.dll',
+    'UnityEngine.AudioModule.dll', 'UnityEngine.UI.dll', 'UnityEngine.UIModule.dll', 'Unity.TextMeshPro.dll', 'UnityEngine.ParticleSystemModule.dll', 'UnityEngine.CoreModule.dll', 'UnityEngine.AnimationModule.dll', 'UnityEngine.IMGUIModule.dll', 'UnityEngine.InputLegacyModule.dll',
     'UnityEngine.ImageConversionModule.dll', 'UnityEngine.PhysicsModule.dll', 'UnityEngine.TextRenderingModule.dll', 'UnityEngine.ScreenCaptureModule.dll'
 )
 $references = @($managedReferences | ForEach-Object { Join-Path $managed $_ })

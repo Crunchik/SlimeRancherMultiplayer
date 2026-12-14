@@ -13,6 +13,7 @@ namespace SlimeRancherMultiplayer
             if (MultiplayerProfile.Isolated || System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-srmp-profile") >= 0)
             {
                 RanchSession.Install(HarmonyInstance);
+                GameplayMenus.Install(HarmonyInstance);
                 SRML.SR.SaveSystem.SaveRegistry.RegisterWorldDataSaveDelegate(data=>{GuestBag.Save(data);RanchSession.SaveProgress(data);});
                 SRML.SR.SaveSystem.SaveRegistry.RegisterWorldDataLoadDelegate(data=>{GuestBag.Load(data);RanchSession.LoadProgress(data);});
             }

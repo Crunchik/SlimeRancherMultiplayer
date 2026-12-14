@@ -9,6 +9,7 @@ namespace SlimeRancherMultiplayer
 
         private readonly GameObject root;
         private readonly AvatarMotion motion;
+        private OutfitVisual clothes;
         internal readonly string Name;
         internal readonly CapsuleCollider Hitbox;
         internal byte Region { get; private set; }
@@ -85,6 +86,8 @@ namespace SlimeRancherMultiplayer
                 animator.cullingMode = AnimatorCullingMode.CullUpdateTransforms;
             }
 
+            clothes=model.AddComponent<OutfitVisual>();
+            clothes.Bind(model.transform);
             AvatarMotion driver = model.AddComponent<AvatarMotion>();
             driver.Bind(root.transform, model.transform, CreateRemoteVacCone(root.transform));
             return driver;
@@ -183,6 +186,7 @@ namespace SlimeRancherMultiplayer
         internal void Apply(WorldFrame frame, float now)
         {
             Region=frame.Region;
+            if(clothes!=null)clothes.Wear(frame.Outfit);
             destination = new Vector3(frame.X, frame.Y, frame.Z);
             var rotation = Quaternion.Euler(0, frame.Yaw, 0);
             track.Push(frame.Stamp, now, destination, rotation, new Vector3(frame.VX, frame.VY, frame.VZ));
