@@ -1,0 +1,159 @@
+using System;
+using System.IO;
+
+namespace SlimeRancherMultiplayer
+{
+    internal struct EntityState
+    {
+        internal long Id;
+        internal short Species;
+        internal float X, Y, Z, Yaw, Pitch, Roll, VX, VY, VZ;
+    }
+
+    internal sealed class EntityFrame
+    {
+        internal const byte Kind = 5;
+        internal const int BatchSize = 12;
+        internal const int MaxParts = 16;
+        internal const int Capacity = BatchSize * MaxParts;
+        private const int HeaderSize = 20;
+        private const int RecordSize = 31;
+        private static sbyte Speed(float v) { return (sbyte)Math.Round(Math.Max(-127, Math.Min(127, v * 4))); }
+
+        internal ulong Session;
+        internal uint Sequence, Stamp;
+        internal int Part, Parts;
+        internal byte Region;
+        internal bool Reliable;
+        internal EntityState[] Records;
+
+        internal static byte[] Encode(ulong session, uint sequence, int part, int parts, EntityState[] records, int first, int count, uint stamp = 0, bool reliable = false, byte region=0)
+        {
+            using (var buffer = new MemoryStream(HeaderSize + count * RecordSize))
+            using (var writer = new BinaryWriter(buffer))
+            {
+                writer.Write(Kind);
+                writer.Write(session);
+                writer.Write(sequence);
+                writer.Write(stamp);
+                // Low nibble is the chunk index (0..15). High nibble identifies the world.
+                writer.Write((byte)(part | (region<<4)));
+                writer.Write((byte)(parts | (reliable ? 128 : 0)));
+                writer.Write((byte)count);
+                for (int i = first; i < first + count; i++)
+                {
+                    EntityState entry = records[i];
+                    writer.Write(entry.Id);
+                    writer.Write(entry.Species);
+                    writer.Write(entry.X);
+                    writer.Write(entry.Y);
+                    writer.Write(entry.Z);
+                    writer.Write(entry.Yaw);
+                    writer.Write((byte)(entry.Pitch * 255 / 360));
+                    writer.Write((byte)(entry.Roll * 255 / 360));
+                    writer.Write(Speed(entry.VX));
+                    writer.Write(Speed(entry.VY));
+                    writer.Write(Speed(entry.VZ));
+                }
+                return buffer.ToArray();
+            }
+        }
+
+        internal static bool TryDecode(byte[] bytes, out EntityFrame frame)
+        {
+            frame = null;
+            if (bytes == null || bytes.Length < HeaderSize || bytes[0] != Kind) return false;
+            using (var reader = new BinaryReader(new MemoryStream(bytes, false)))
+            {
+                reader.ReadByte();
+                ulong session = reader.ReadUInt64();
+                uint sequence = reader.ReadUInt32(), stamp = reader.ReadUInt32();
+                int part = reader.ReadByte(), parts = reader.ReadByte(), count = reader.ReadByte();
+                byte region=(byte)(part>>4);
+                part &= 15;
+                if(region>4)return false;
+                bool reliable = (parts & 128) != 0;
+                parts &= 127;
+                if (session == 0 || parts < 1 || parts > MaxParts || part >= parts || count > BatchSize
+                    || (part < parts - 1 && count != BatchSize) || bytes.Length != HeaderSize + count * RecordSize) return false;
+                var records = new EntityState[count];
+                for (int i = 0; i < count; i++)
+                {
+                    var state = new EntityState { Id = reader.ReadInt64(), Species = reader.ReadInt16(),
+                        X = reader.ReadSingle(), Y = reader.ReadSingle(), Z = reader.ReadSingle(), Yaw = reader.ReadSingle(),
+                        Pitch = reader.ReadByte() * (360f / 255), Roll = reader.ReadByte() * (360f / 255),
+                        VX = reader.ReadSByte() / 4f, VY = reader.ReadSByte() / 4f, VZ = reader.ReadSByte() / 4f };
+                    if (!IsValid(state)) return false;
+                    records[i] = state;
+                }
+                frame = new EntityFrame { Session = session, Sequence = sequence, Stamp = stamp, Part = part, Parts = parts, Reliable = reliable, Region=region, Records = records };
+                return true;
+            }
+        }
+
+        internal static bool IsValid(EntityState state)
+        {
+            return state.Id >= 2 && state.Species > 0 && Valid(state.X, 20000) && Valid(state.Y, 20000)
+                && Valid(state.Z, 20000) && Valid(state.Yaw, 360) && Valid(state.Pitch, 360) && Valid(state.Roll, 360)
+                && Valid(state.VX, 1000) && Valid(state.VY, 1000) && Valid(state.VZ, 1000);
+        }
+
+        private static bool Valid(float value, float limit) { return value >= -limit && value <= limit; }
+    }
+
+    internal sealed class EntityAssembly
+    {
+        private sealed class Pending
+        {
+            internal uint Sequence, Stamp;
+            internal int Parts, Count;
+            internal readonly EntityState[][] Slots = new EntityState[EntityFrame.MaxParts][];
+        }
+
+        private Pending latest, previous, older, repair;
+        private uint applied;
+        private bool hasApplied;
+
+        internal EntityState[][] Accept(EntityFrame frame, out bool accepted)
+        {
+            accepted = false;
+            if (hasApplied && !WorldFrame.IsNewer(frame.Sequence, applied)) return null;
+            // The reliable stream can trail several incomplete movement frames.
+            // Retain one independent assembly until it finishes or a fresher snapshot wins.
+            if (frame.Reliable)
+            {
+                if (repair == null || WorldFrame.IsNewer(frame.Sequence, repair.Sequence))
+                    repair = new Pending { Sequence = frame.Sequence, Stamp = frame.Stamp, Parts = frame.Parts };
+            }
+            else if (latest == null || WorldFrame.IsNewer(frame.Sequence, latest.Sequence))
+            {
+                older = previous;
+                previous = latest;
+                latest = new Pending { Sequence = frame.Sequence, Stamp = frame.Stamp, Parts = frame.Parts };
+            }
+            else if (frame.Sequence != latest.Sequence)
+            {
+                if (previous == null || WorldFrame.IsNewer(frame.Sequence, previous.Sequence))
+                {
+                    older = previous;
+                    previous = new Pending { Sequence = frame.Sequence, Stamp = frame.Stamp, Parts = frame.Parts };
+                }
+                else if (frame.Sequence != previous.Sequence && (older == null || WorldFrame.IsNewer(frame.Sequence, older.Sequence)))
+                    older = new Pending { Sequence = frame.Sequence, Stamp = frame.Stamp, Parts = frame.Parts };
+            }
+            Pending slot = frame.Reliable ? repair : latest.Sequence == frame.Sequence ? latest
+                : previous != null && previous.Sequence == frame.Sequence ? previous
+                : older;
+            if (slot == null || slot.Sequence != frame.Sequence || slot.Stamp != frame.Stamp || slot.Parts != frame.Parts || slot.Slots[frame.Part] != null) return null;
+            accepted = true;
+            slot.Slots[frame.Part] = frame.Records;
+            if (++slot.Count != slot.Parts) return null;
+            applied = frame.Sequence;
+            hasApplied = true;
+            if (repair != null && !WorldFrame.IsNewer(repair.Sequence, applied)) repair=null;
+            if (slot == latest) { previous = null; older = null; }
+            else if (slot == previous) { older = null; }
+            return slot.Slots;
+        }
+    }
+}

@@ -1,0 +1,11 @@
+dist/
+bin/
+obj/
+*.user
+*.log
+*.sav
+*.mod
+*.dll
+*.pdb
+.DS_Store
+.vs/

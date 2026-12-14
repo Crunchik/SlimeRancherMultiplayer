@@ -1,0 +1,313 @@
+using System;
+using System.Collections.Generic;
+using Steamworks;
+using UnityEngine;
+
+namespace SlimeRancherMultiplayer
+{
+    internal sealed class SteamPeerConnections : IDisposable
+    {
+        private const int VirtualPort = 4333;
+        private readonly Callback<SteamNetConnectionStatusChangedCallback_t> changes;
+        private readonly Dictionary<HSteamNetConnection, CSteamID> peers = new Dictionary<HSteamNetConnection, CSteamID>();
+        private readonly HashSet<HSteamNetConnection> connected = new HashSet<HSteamNetConnection>();
+        private readonly SteamNetworkingConfigValue_t[] defaultOptions = new SteamNetworkingConfigValue_t[0];
+        private readonly Dictionary<HSteamNetConnection, float> nextChat = new Dictionary<HSteamNetConnection, float>();
+        private readonly IntPtr[] received = new IntPtr[32];
+        private readonly Queue<string> chat = new Queue<string>();
+        private HSteamListenSocket listener = HSteamListenSocket.Invalid;
+        private CSteamID lobby = CSteamID.Nil;
+
+        internal ulong OwnerId
+        {
+            get
+            {
+                if(!IsListening)foreach(var pair in peers)if(connected.Contains(pair.Key))return pair.Value.m_SteamID;
+                return 0;
+            }
+        }
+        internal bool IsListening { get { return listener != HSteamListenSocket.Invalid; } }
+        internal bool HasPeers { get { return peers.Count != 0; } }
+        internal bool HasConnectedPeers { get { return connected.Count != 0; } }
+        internal string LastState { get; private set; }
+        internal IEnumerable<string> Chat { get { return chat; } }
+        internal uint ChatRevision { get; private set; }
+        internal event Action<ulong, WorldFrame> WorldReceived;
+        internal event Action<EntityFrame> EntitiesReceived;
+        internal event Action<PlotFrame> PlotReceived;
+        internal event Action<DoorFrame> DoorReceived;
+
+        internal event Action<ulong,TeamFrame> TeamReceived;
+        internal void SendTeam(TeamFrame frame,ulong to=0)
+        {
+            if(to!=0)SendTo(to,frame.Encode(),true);
+            else Broadcast(frame.Encode());
+        }
+
+        internal void SendPlot(byte[] packet) { Broadcast(packet); }
+
+        internal void SendPlotTo(ulong steamId, byte[] packet) { SendTo(steamId, packet, true); }
+
+        internal void SendDoor(byte[] packet) { Broadcast(packet); }
+
+        internal void SendDoorTo(ulong steamId, byte[] packet) { SendTo(steamId, packet, true); }
+
+        internal void SendEntities(ulong player, byte[] snapshot, bool reliable)
+        {
+            SendTo(player, snapshot, reliable);
+        }
+
+        private void SendTo(ulong steamId, byte[] packet, bool reliable)
+        {
+            foreach (var peer in peers)
+            {
+                if (peer.Value.m_SteamID != steamId || !connected.Contains(peer.Key)) continue;
+                SteamMessages.Send(peer.Key, packet, reliable);
+                return;
+            }
+        }
+
+        internal void SendWorld(WorldFrame frame)
+        {
+            byte[] data = WorldFrame.Encode(frame);
+            foreach (var peer in peers)
+                if (connected.Contains(peer.Key) && peer.Value.m_SteamID != frame.Player)
+                    SteamMessages.Send(peer.Key, data, frame.Kind != WorldMessage.Pose && frame.Kind != WorldMessage.Pull);
+        }
+
+        internal void SendWorldTo(ulong steamId, WorldFrame frame)
+        {
+            foreach (var peer in peers)
+            {
+                if (peer.Value.m_SteamID != steamId || !connected.Contains(peer.Key)) continue;
+                SteamMessages.Send(peer.Key, WorldFrame.Encode(frame));
+                return;
+            }
+        }
+
+        internal SteamPeerConnections()
+        {
+            changes = Callback<SteamNetConnectionStatusChangedCallback_t>.Create(OnConnectionChanged);
+        }
+
+        internal void Listen(CSteamID steamLobby)
+        {
+            lobby = steamLobby;
+            listener = SteamNetworkingSockets.CreateListenSocketP2P(VirtualPort, 0, defaultOptions);
+            NoteState(IsListening ? "P2P listener ready / P2P ожидает игроков" : "P2P listener failed / P2P недоступен");
+        }
+
+        internal void Connect(CSteamID owner)
+        {
+            var identity = new SteamNetworkingIdentity();
+            identity.SetSteamID(owner);
+            var handle = SteamNetworkingSockets.ConnectP2P(ref identity, VirtualPort, 0, defaultOptions);
+            if (handle == HSteamNetConnection.Invalid)
+            {
+                NoteState("P2P connect failed / Ошибка подключения P2P");
+                return;
+            }
+            peers.Add(handle, owner);
+            NoteState("P2P connecting / Подключение P2P");
+        }
+
+        internal int? GetPing(CSteamID steamId)
+        {
+            foreach (var peer in peers)
+            {
+                if (peer.Value != steamId || !connected.Contains(peer.Key)) continue;
+                SteamNetworkingQuickConnectionStatus status;
+                if (!SteamNetworkingSockets.GetQuickConnectionStatus(peer.Key, out status)) continue;
+                if (status.m_eState != ESteamNetworkingConnectionState.k_ESteamNetworkingConnectionState_Connected) continue;
+                return status.m_nPing < 0 ? (int?)null : status.m_nPing;
+            }
+            return null;
+        }
+
+        internal bool SendChat(string text)
+        {
+            ulong sender = IsListening ? SteamUser.GetSteamID().m_SteamID : 0;
+            byte[] message = ChatFrame.Encode(sender, text);
+            if (message == null) return false;
+            if (IsListening)
+            {
+                Broadcast(message);
+                AddChat(sender, text);
+                return true;
+            }
+            foreach (var peer in peers)
+                if (connected.Contains(peer.Key)) return SteamMessages.Send(peer.Key, message);
+            return false;
+        }
+
+        internal void Poll()
+        {
+            foreach (var peer in peers)
+            {
+                int drained = 0;
+                while (drained < 256)
+                {
+                    int count = SteamNetworkingSockets.ReceiveMessagesOnConnection(peer.Key, received, received.Length);
+                    if (count <= 0) break;
+                    drained += count;
+                    for (int i = 0; i < count; i++)
+                    {
+                        byte[] message = SteamMessages.ReadAndRelease(received[i]);
+                        if (message == null || message.Length == 0) continue;
+                        if(message[0]==TeamFrame.Kind)
+                        {
+                            TeamFrame frameTeam;
+                            if(TeamReceived!=null && (!IsListening || IsMember(peer.Value)) && TeamFrame.TryDecode(message,IsListening,out frameTeam))
+                                TeamReceived(peer.Value.m_SteamID,frameTeam);
+                            continue;
+                        }
+                        if (message[0] == PlotFrame.Kind)
+                        {
+                            PlotFrame plot;
+                            if (!IsListening && PlotReceived != null && PlotFrame.TryDecode(message, out plot)) PlotReceived(plot);
+                            continue;
+                        }
+                        if (message[0] == DoorFrame.Kind)
+                        {
+                            DoorFrame door;
+                            if (!IsListening && DoorReceived != null && DoorFrame.TryDecode(message, out door)) DoorReceived(door);
+                            continue;
+                        }
+                        if (message[0] == EntityFrame.Kind)
+                        {
+                            EntityFrame entities;
+                            if (!IsListening && EntitiesReceived != null && EntityFrame.TryDecode(message, out entities)) EntitiesReceived(entities);
+                            continue;
+                        }
+                        WorldFrame frame;
+                        if (WorldFrame.TryDecode(message, out frame))
+                        {
+                            if (WorldReceived != null && (!IsListening || IsMember(peer.Value))) WorldReceived(peer.Value.m_SteamID, frame);
+                            continue;
+                        }
+                        ulong author;
+                        string text;
+                        if (!ChatFrame.TryDecode(message, out author, out text)) continue;
+                        if (IsListening)
+                        {
+                            if (author != 0 || !IsMember(peer.Value) || !AllowChat(peer.Key)) continue;
+                            author = peer.Value.m_SteamID;
+                            Broadcast(ChatFrame.Encode(author, text));
+                        }
+                        if (author != 0) AddChat(author, text);
+                    }
+                    if (count < received.Length) break;
+                }
+            }
+        }
+
+        private bool AllowChat(HSteamNetConnection connection)
+        {
+            float now = Time.realtimeSinceStartup;
+            float allowedAt;
+            if (nextChat.TryGetValue(connection, out allowedAt) && now < allowedAt) return false;
+            nextChat[connection] = now + 0.3f;
+            return true;
+        }
+
+        private void Broadcast(byte[] message)
+        {
+            foreach (var peer in peers)
+                if (connected.Contains(peer.Key)) SteamMessages.Send(peer.Key, message);
+        }
+
+        private void AddChat(ulong author, string text)
+        {
+            if (chat.Count == 40) chat.Dequeue();
+            var name = SteamFriends.GetFriendPersonaName(new CSteamID(author));
+            chat.Enqueue(name + ": " + text);
+            ChatRevision++;
+        }
+
+        private void OnConnectionChanged(SteamNetConnectionStatusChangedCallback_t change)
+        {
+            var handle = change.m_hConn;
+            var state = change.m_info.m_eState;
+            if (IsListening && change.m_info.m_hListenSocket == listener
+                && state == ESteamNetworkingConnectionState.k_ESteamNetworkingConnectionState_Connecting && !peers.ContainsKey(handle))
+            {
+                CSteamID peer = change.m_info.m_identityRemote.GetSteamID();
+                if (!IsMember(peer) || peers.ContainsValue(peer) || SteamNetworkingSockets.AcceptConnection(handle) != EResult.k_EResultOK)
+                {
+                    SteamNetworkingSockets.CloseConnection(handle, 1000, "Connection declined", false);
+                    return;
+                }
+                peers.Add(handle, peer);
+            }
+
+            if (!peers.ContainsKey(handle)) return;
+            if (state == ESteamNetworkingConnectionState.k_ESteamNetworkingConnectionState_Connected)
+            {
+                connected.Add(handle);
+                NoteState("P2P connected / P2P подключён");
+            }
+            if (state == ESteamNetworkingConnectionState.k_ESteamNetworkingConnectionState_ClosedByPeer
+                || state == ESteamNetworkingConnectionState.k_ESteamNetworkingConnectionState_ProblemDetectedLocally)
+            {
+                Close(handle);
+                NoteState("P2P disconnected / P2P отключён (" + change.m_info.m_eEndReason + ")");
+            }
+        }
+
+        private bool IsMember(CSteamID peer)
+        {
+            if (!peer.IsValid()) return false;
+            int count = SteamMatchmaking.GetNumLobbyMembers(lobby);
+            for (int i = 0; i < count; i++)
+                if (SteamMatchmaking.GetLobbyMemberByIndex(lobby, i) == peer) return true;
+            return false;
+        }
+
+        internal void RemovePeer(ulong steamId)
+        {
+            foreach (var peer in peers)
+            {
+                if (peer.Value.m_SteamID != steamId) continue;
+                Close(peer.Key);
+                return;
+            }
+        }
+
+        internal event Action<ulong> PeerClosed;
+
+        private void Close(HSteamNetConnection handle)
+        {
+            CSteamID peer;
+            ulong id = peers.TryGetValue(handle, out peer) && IsListening ? peer.m_SteamID : 0;
+            connected.Remove(handle);
+            peers.Remove(handle);
+            nextChat.Remove(handle);
+            SteamNetworkingSockets.CloseConnection(handle, 0, "Session closed", false);
+            if (id != 0 && PeerClosed != null) PeerClosed(id);
+        }
+
+        internal void Reset()
+        {
+            foreach (var handle in new List<HSteamNetConnection>(peers.Keys)) Close(handle);
+            connected.Clear();
+            if (IsListening) SteamNetworkingSockets.CloseListenSocket(listener);
+            listener = HSteamListenSocket.Invalid;
+            lobby = CSteamID.Nil;
+            LastState = null;
+            chat.Clear();
+            ChatRevision++;
+        }
+
+        private void NoteState(string state)
+        {
+            LastState = state;
+            Debug.Log("[SRMP P2P] " + state);
+        }
+
+        public void Dispose()
+        {
+            changes.Dispose();
+            Reset();
+        }
+    }
+}
