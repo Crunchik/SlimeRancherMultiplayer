@@ -27,8 +27,14 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          api="repos/$GITHUB_REPOSITORY/contents"
-          gh api -H 'Accept: application/vnd.github.raw+json' "$api/builds/latest.txt?ref=$GITHUB_SHA" > latest.txt
+          api="https://api.github.com/repos/$GITHUB_REPOSITORY/contents"
+          raw() {
+            curl --fail-with-body --silent --show-error --location --retry 2 \
+              --proto '=https' --proto-redir '=https' \
+              -H "Authorization: Bearer $GH_TOKEN" \
+              -H 'Accept: application/vnd.github.raw+json' "$api/$1?ref=$GITHUB_SHA"
+          }
+          raw builds/latest.txt > latest.txt
           version="$(sed -n 's/^version=//p' latest.txt)"
           digest="$(sed -n 's/^sha256=//p' latest.txt)"
           size="$(sed -n 's/^bytes=//p' latest.txt)"
@@ -37,11 +43,11 @@ jobs:
           [[ "$size" =~ ^[0-9]{1,8}$ ]]
           tag="v$version"
           exe="SlimeRancherMultiplayer-$version.exe"
-          gh api -H 'Accept: application/vnd.github.raw+json' "$api/builds/$exe?ref=$GITHUB_SHA" > "$exe"
+          raw "builds/$exe" > "$exe"
           [[ "$(wc -c < "$exe")" -eq "$size" ]]
           printf '%s  %s\n' "${digest,,}" "$exe" > SHA256SUMS.txt
           sha256sum --check SHA256SUMS.txt
-          gh api -H 'Accept: application/vnd.github.raw+json' "$api/Documentation/releases/$tag.md?ref=$GITHUB_SHA" > notes.md
+          raw "Documentation/releases/$tag.md" > notes.md
           if gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json assets -q '.assets[].name' > existing-assets; then
             grep -Fxq -- "$exe" existing-assets
             grep -Fxq -- SHA256SUMS.txt existing-assets
