@@ -41,12 +41,17 @@ internal static partial class Launcher
 
         private async void CheckCloud(bool quiet)
         {
+            await CheckCloud(quiet,cloud.Check);
+        }
+
+        internal async Task CheckCloud(bool quiet,Func<CloudUpdate.ReleaseInfo> getRelease)
+        {
             if(checking || busy)return;
             checking=true;
             if(page==4){cloudStatus="Проверяем доступ и версию на GitHub…";Render(4);}
             try
             {
-                var found=await Task.Run(()=>cloud.Check());
+                var found=await Task.Run(getRelease);
                 accessUnavailable=false;
                 available=found.Version>new Version(CloudUpdate.Current)?found:null;
                 cloudStatus=available==null?"Установлена актуальная версия.":"Можно скачать и сразу открыть новую версию.";
@@ -64,7 +69,7 @@ internal static partial class Launcher
                 if(!IsDisposed && !busy)
                 {
                     if(page==4)Render(4);
-                    else if(available!=null)Render(page);
+                    else if(available!=null || quickUpdate.Visible)Render(page);
                     else if(!quiet)status.Text=cloudStatus;
                 }
             }
@@ -91,7 +96,8 @@ internal static partial class Launcher
             {
                 cloudStatus=error is IOException || error is InvalidDataException
                     ?error.Message:"Не удалось открыть обновление.";
-                Render(4);
+                Render(page);
+                if(page!=4) status.Text=cloudStatus;
             }
             finally
             {

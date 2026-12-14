@@ -20,6 +20,7 @@ internal static partial class Launcher
         readonly Panel content=new Panel { BackColor=Paper };
         readonly Button[] navigation=new Button[5];
         readonly Button play;
+        readonly Button quickUpdate;
         readonly Label status;
         bool busy, installedOnly;
         int page;
@@ -49,6 +50,8 @@ internal static partial class Launcher
             body.Controls.Add(content);
             status=LabelAt(body,"",36,560,876,36,16,false,Secondary);
             status.BackColor=Paper;
+            quickUpdate=Add(body,"Обновить",774,554,142,48,InstallCloud,true);
+            quickUpdate.Visible=false;
             FormClosing+=(s,e)=>e.Cancel=busy && e.CloseReason==CloseReason.UserClosing;
             FormClosed+=(s,e)=>{if(Icon!=null)Icon.Dispose();};
             Shown+=(s,e)=>{UpdateMotion(); if(Opacity>0)CheckCloud(true);};
@@ -114,7 +117,7 @@ internal static partial class Launcher
                 g.SmoothingMode=SmoothingMode.AntiAlias;
                 bool down=pressed && hover;
                 bool start=Text=="Играть";
-                bool nav=scene!=null && !start;
+                bool nav=scene!=null && !start && Text!="Обновить";
                 Color ink=Enabled?ForeColor:Secondary;
                 bool selected=nav && Normal==Ocean;
                 Color face=!Enabled?Sand:down?Down:hover?Over:nav?Paper:Normal;
@@ -129,7 +132,7 @@ internal static partial class Launcher
                 }
                 if(selected)using(var pen=new Pen(Pine,2))g.DrawLine(pen,12,Height-2,Width-12,Height-2);
                 var rect=new Rectangle(0,down?1:0,Width,Height);
-                if(scene!=null)
+                if(scene!=null && Text!="Обновить")
                 {
                     Symbol(g,Text,start?Width/2-48:22,rect.Height/2,ink);
                     rect.X+=start?14:38;
@@ -270,8 +273,10 @@ internal static partial class Launcher
             else if(page==2) Settings();
             else if(page==3) Saves();
             else Updates();
-            if(available!=null && page!=4)
-                status.Text="Доступна версия "+available.Version+"   ·   установите её на вкладке «Обновления»";
+            bool offer=available!=null && page!=4;
+            quickUpdate.Visible=offer;
+            status.Width=offer?712:876;
+            if(offer)status.Text="Доступна версия "+available.Version;
             if(available!=null && page!=4)
             {
                 navigation[4].ForeColor=Pine;
