@@ -1,0 +1,52 @@
+name: Publish Windows release
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - builds/latest.txt
+      - .github/workflows/release.yml
+
+permissions:
+  contents: write
+
+concurrency:
+  group: windows-release
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Verify and publish the launcher
+        shell: bash
+        run: |
+          set -euo pipefail
+          api="repos/$GITHUB_REPOSITORY/contents"
+          gh api -H 'Accept: application/vnd.github.raw+json' "$api/builds/latest.txt?ref=$GITHUB_SHA" > latest.txt
+          version="$(sed -n 's/^version=//p' latest.txt)"
+          digest="$(sed -n 's/^sha256=//p' latest.txt)"
+          size="$(sed -n 's/^bytes=//p' latest.txt)"
+          [[ "$version" =~ ^[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}$ ]]
+          [[ "$digest" =~ ^[0-9a-fA-F]{64}$ ]]
+          [[ "$size" =~ ^[0-9]{1,8}$ ]]
+          tag="v$version"
+          exe="SlimeRancherMultiplayer-$version.exe"
+          gh api -H 'Accept: application/vnd.github.raw+json' "$api/builds/$exe?ref=$GITHUB_SHA" > "$exe"
+          [[ "$(wc -c < "$exe")" -eq "$size" ]]
+          printf '%s  %s\n' "${digest,,}" "$exe" > SHA256SUMS.txt
+          sha256sum --check SHA256SUMS.txt
+          gh api -H 'Accept: application/vnd.github.raw+json' "$api/Documentation/releases/$tag.md?ref=$GITHUB_SHA" > notes.md
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json assets -q '.assets[].name' > existing-assets; then
+            grep -Fxq -- "$exe" existing-assets
+            grep -Fxq -- SHA256SUMS.txt existing-assets
+            exit 0
+          fi
+          gh release create "$tag" "$exe" SHA256SUMS.txt \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "Slime Rancher Multiplayer $version" --notes-file notes.md --latest
