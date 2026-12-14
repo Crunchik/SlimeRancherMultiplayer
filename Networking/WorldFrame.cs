@@ -22,7 +22,7 @@ namespace SlimeRancherMultiplayer
         internal uint Sequence, Stamp;
         internal float X, Y, Z, Yaw, VX, VY, VZ;
         internal sbyte Pitch;
-        internal byte Flags, Region, Outfit;
+        internal byte Flags, Region;
         internal double WorldTime;
         internal long Actor;
         internal short Species;
@@ -51,7 +51,7 @@ namespace SlimeRancherMultiplayer
                     writer.Write(frame.Flags);
                     writer.Write(frame.Stamp);
                     writer.Write(frame.Region);
-                    writer.Write(frame.Outfit);
+                    writer.Write((byte)0); // Reserved for compatibility with earlier srmp/12 clients.
                 }
                 if (frame.Kind == WorldMessage.Clock) writer.Write(frame.WorldTime);
                 if (frame.Kind == WorldMessage.Pull) writer.Write(frame.Actor);
@@ -127,8 +127,7 @@ namespace SlimeRancherMultiplayer
                 frame.Flags = reader.ReadByte();
                 frame.Stamp = reader.ReadUInt32();
                 frame.Region = reader.ReadByte();
-                frame.Outfit = reader.ReadByte();
-                if((frame.Outfit & (frame.Outfit>>1) & 0x55)!=0)return false;
+                reader.ReadByte(); // Older senders can still include a wardrobe selection.
                 if(frame.Region>4)return false;
                 return WithinBounds(frame.X, 20000) && WithinBounds(frame.Y, 20000) && WithinBounds(frame.Z, 20000)
                     && WithinBounds(frame.Yaw, 360)

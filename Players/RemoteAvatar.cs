@@ -9,7 +9,6 @@ namespace SlimeRancherMultiplayer
 
         private readonly GameObject root;
         private readonly AvatarMotion motion;
-        private OutfitVisual clothes;
         internal readonly string Name;
         internal readonly CapsuleCollider Hitbox;
         internal byte Region { get; private set; }
@@ -28,12 +27,11 @@ namespace SlimeRancherMultiplayer
         internal float LastReceived { get; private set; }
         internal Vector3 Position { get { return destination; } }
 
-        internal RemoteAvatar(string name, bool preview=false)
+        internal RemoteAvatar(string name)
         {
             root = new GameObject("SRMP player");
             Name=name;
-            motion = BuildRancher(preview);
-            if(preview)return;
+            motion = BuildRancher();
             Hitbox=Contact.Rancher(root);
             var tag = new GameObject("Steam name");
             tag.transform.SetParent(root.transform, false);
@@ -47,10 +45,10 @@ namespace SlimeRancherMultiplayer
             tag.AddComponent<AvatarNameplate>();
         }
 
-        private AvatarMotion BuildRancher(bool preview)
+        private AvatarMotion BuildRancher()
         {
             GameObject template = FindBeatrixTemplate();
-            if (template == null) return preview ? null : BuildFallback();
+            if (template == null) return BuildFallback();
 
             GameObject model = Object.Instantiate(template, root.transform, false);
             model.name = "BeatrixModel";
@@ -87,9 +85,6 @@ namespace SlimeRancherMultiplayer
                 animator.cullingMode = AnimatorCullingMode.CullUpdateTransforms;
             }
 
-            clothes=model.AddComponent<OutfitVisual>();
-            clothes.Bind(model.transform);
-            if(preview)return null;
             AvatarMotion driver = model.AddComponent<AvatarMotion>();
             driver.Bind(root.transform, model.transform, CreateRemoteVacCone(root.transform));
             return driver;
@@ -163,15 +158,6 @@ namespace SlimeRancherMultiplayer
             return cachedTemplate;
         }
 
-        internal bool HasOutfitModel { get { return clothes!=null; } }
-        internal GameObject PreviewRoot { get { return root; } }
-        internal void PreviewOutfit(byte outfit,int layer)
-        {
-            if(clothes==null)return;
-            clothes.Wear(outfit);
-            SetLayerRecursively(root.transform,layer);
-        }
-
         private static void SetLayerRecursively(Transform node, int layer)
         {
             node.gameObject.layer = layer;
@@ -197,7 +183,6 @@ namespace SlimeRancherMultiplayer
         internal void Apply(WorldFrame frame, float now)
         {
             Region=frame.Region;
-            if(clothes!=null)clothes.Wear(frame.Outfit);
             destination = new Vector3(frame.X, frame.Y, frame.Z);
             var rotation = Quaternion.Euler(0, frame.Yaw, 0);
             track.Push(frame.Stamp, now, destination, rotation, new Vector3(frame.VX, frame.VY, frame.VZ));

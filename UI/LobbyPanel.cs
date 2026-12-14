@@ -22,7 +22,6 @@ namespace SlimeRancherMultiplayer
         private uint lastChatRevision;
         private string chatNotice;
         private PanelTheme theme;
-        private OutfitPreview outfitPreview;
         private CursorLockMode priorCursor;
         private bool priorCursorVisible, priorForcedCursor, priorUtilityLock;
         private vp_FPInput playerInput;
@@ -34,7 +33,7 @@ namespace SlimeRancherMultiplayer
         private Action menuAction;
         private readonly List<LobbyMember> roster = new List<LobbyMember>();
         private float refreshPeersAt;
-        private enum Page { Ranch, Players, Chat, Wardrobe }
+        private enum Page { Ranch, Players, Chat }
         private Page page;
         private string lastHeading;
         private float statusChangedAt, pageChangedAt, openedAt;
@@ -179,20 +178,18 @@ namespace SlimeRancherMultiplayer
                     previewFrame=Time.frameCount+22;
                 }
                 if (Time.frameCount < previewFrame) return;
-                if (previewStage < 7)
+                if (previewStage < 5)
                 {
                     if (previewStage == 3 && (!focusOrder.Contains("new") || !focusOrder.Contains("resume") || !focusOrder.Contains("invite")))
                         throw new Exception("missing host controls");
                     if (previewStage == 4 && !focusOrder.Contains("join-ranch")) throw new Exception("missing guest controls");
-                    if (previewStage >= 5 && (!focusOrder.Contains("prev-0") || !focusOrder.Contains("next-3")))
-                        throw new Exception("missing wardrobe controls");
                     if (page == Page.Chat && (!focusOrder.Contains("chat") || !focusOrder.Contains("send")))
                         throw new Exception("missing chat controls");
                     ScreenCapture.CaptureScreenshot(previewPath + (previewStage==0 ? "" : "."+previewStage+".png"));
                     previewFrame=Time.frameCount+8;
                     StartCoroutine(AfterPreviewFrame(()=> {
                         previewStage++;
-                        page=previewStage<3 ? (Page)previewStage : previewStage>=5?Page.Wardrobe:Page.Ranch;
+                        page=previewStage<3 ? (Page)previewStage : Page.Ranch;
                         focusOnOpen=true;
                     }));
                     return;
@@ -355,7 +352,7 @@ namespace SlimeRancherMultiplayer
                     previewAvatar = new RemoteAvatar("Rancher");
                     modelTime = Time.realtimeSinceStartup;
                     previewPose = new WorldFrame { X=feet.x,Y=feet.y,Z=feet.z,Yaw=eye.eulerAngles.y+218,
-                        Outfit=0x65, Pitch=6, Flags=PoseFlags.Grounded|PoseFlags.Vacuuming };
+                        Pitch=6, Flags=PoseFlags.Grounded|PoseFlags.Vacuuming };
                     previewAvatar.Apply(previewPose,modelTime);
                     EntityMirrors.CreateVisual(smokeHen,Identifiable.Id.HEN).transform.SetPositionAndRotation(
                         center - eye.right*0.88f,Quaternion.Euler(0,eye.eulerAngles.y+158,0));
@@ -392,9 +389,6 @@ namespace SlimeRancherMultiplayer
                         localAnimator == null || !localAnimator.GetBool("vacMode") || !localAnimator.GetBool("active")))
                         throw new Exception("guest held input failed to start suction");
                     var model = GameObject.Find("SRMP player").transform;
-                    if(model.GetComponentsInChildren<ClothSegment>().Length<5)
-                        throw new Exception("network outfit did not create its clothing parts");
-                    Debug.Log("[SRMP SMOKE] outfit decoded and fitted to the animated rancher");
                     var aim = Quaternion.AngleAxis(previewPose.Pitch,model.right) * model.forward;
                     if (Vector3.Dot(aim,remote.transform.parent.forward) < .98f)
                         throw new Exception("vacuum direction does not follow aim");
@@ -743,9 +737,7 @@ namespace SlimeRancherMultiplayer
             if (!visible) return;
             focusOrder.Clear();
             GUI.depth = -1000;
-            float width=page==Page.Wardrobe?842:612;
-            const float height=456;
-            if(page!=Page.Wardrobe)CloseOutfitPreview();
+            const float width=612, height=456;
             Rect safe = Screen.safeArea;
             if (safe.width < 1 || safe.height < 1) safe = new Rect(0, 0, Screen.width, Screen.height);
             float scale = Mathf.Min(1.40f, (safe.width - 22) / width, (safe.height - 22) / height);
@@ -766,7 +758,7 @@ namespace SlimeRancherMultiplayer
             GUI.Box(new Rect(8,8,212,440), GUIContent.none, theme.Sheet);
             DrawHeader();
             DrawNavigation();
-            GUILayout.BeginArea(new Rect(244,24,page==Page.Wardrobe?574:344,408));
+            GUILayout.BeginArea(new Rect(244,24,344,408));
             DrawRanchMenu();
             GUILayout.EndArea();
             DrawFooter();
@@ -820,7 +812,6 @@ namespace SlimeRancherMultiplayer
                     vp_Utility.LockCursor=priorUtilityLock;
                 }
                 playerInput=null;
-                CloseOutfitPreview();
                 Cursor.lockState = priorCursor;
                 Cursor.visible = priorCursorVisible;
                 pendingAction = null;
@@ -860,21 +851,19 @@ namespace SlimeRancherMultiplayer
 
         private void DrawNavigation()
         {
-            GUILayout.BeginArea(new Rect(24,100,180,213));
+            GUILayout.BeginArea(new Rect(24,112,180,162));
             DrawTab(Page.Ranch,L("Ранчо","Ranch"));
             GUILayout.Space(4);
             DrawTab(Page.Players,L("Игроки","Players"));
             GUILayout.Space(4);
             DrawTab(Page.Chat,L("Чат","Chat"));
-            GUILayout.Space(4);
-            DrawTab(Page.Wardrobe,L("Одежда","Wardrobe"));
             GUILayout.EndArea();
         }
 
         private void DrawFooter()
         {
             if(ranch!=null && ranch.IsRunning)
-                GUI.Label(new Rect(28,302,180,30),L("Время идёт, пока открыто меню","Time runs while menus are open"),theme.StatusText);
+                GUI.Label(new Rect(28,276,180,44),L("Время идёт, пока открыто меню","Time runs while menus are open"),theme.StatusText);
             GUILayout.BeginArea(new Rect(24,332,180,44));
             GUILayout.BeginHorizontal();
             if(DrawButton("motion",reduceMotion?L("Без анимации","Motion off"):L("С анимацией","Motion on"),theme.Tool,GUILayout.Width(128),GUILayout.Height(36)))
@@ -908,73 +897,7 @@ namespace SlimeRancherMultiplayer
             }
             else if (page == Page.Ranch) { DrawHero(); DrawActions(); }
             else if (page == Page.Players) DrawPlayers();
-            else if (page == Page.Chat) DrawChat();
-            else DrawWardrobe();
-        }
-
-        private void CloseOutfitPreview()
-        {
-            if(outfitPreview==null)return;
-            outfitPreview.Dispose();
-            outfitPreview=null;
-        }
-
-        private void DrawWardrobe()
-        {
-            byte selection=localPreview ? (byte)(previewStage==6?0x65:0) : Wardrobe.Selected;
-            GUILayout.BeginHorizontal();
-            GUILayout.BeginVertical(GUILayout.Width(314));
-            GUILayout.Label(L("Одежда", "Wardrobe"),theme.HeroTitle);
-            GUILayout.Label(L("Варианты применяются сразу.","Changes show immediately."),theme.Small);
-            GUILayout.Space(16);
-            string[] labels={L("Ботинки","Boots"),L("Кофта","Jacket"),L("Футболка","Shirt"),L("Штаны","Trousers")};
-            string[,] names={
-                {L("Оригинал","Original"),L("Кожаные","Leather"),L("Высокие","Tall")},
-                {L("Оригинал","Original"),L("Полевой зелёный","Field green"),L("Глиняный","Clay")},
-                {L("Оригинал","Original"),L("Песочная","Sand"),L("Голубая","Sky")},
-                {L("Оригинал","Original"),L("Рабочие","Workwear"),L("Шорты","Shorts")}
-            };
-            for(int i=0;i<4;i++)
-            {
-                int slot=i;
-                GUILayout.Label(labels[i],theme.Section);
-                GUILayout.BeginHorizontal();
-                if(Button("prev-"+i,"‹",false,GUILayout.Width(52),GUILayout.Height(42)))
-                    menuAction=()=>Wardrobe.Change(slot,-1);
-                int choice=Wardrobe.Choice(selection,i);
-                var swatch=GUILayoutUtility.GetRect(18,18,GUILayout.Width(18),GUILayout.Height(18));
-                if(choice>0 && Event.current.type==EventType.Repaint)
-                {
-                    Color saved=GUI.color;
-                    GUI.color=OutfitVisual.Swatch(i,choice);
-                    GUI.DrawTexture(new Rect(swatch.x,swatch.y+12,16,16),theme.Dot);
-                    GUI.color=saved;
-                }
-                GUILayout.Label(names[i,choice],theme.Body,GUILayout.Width(183),GUILayout.Height(42));
-                if(Button("next-"+i,"›",false,GUILayout.Width(52),GUILayout.Height(42)))
-                    menuAction=()=>Wardrobe.Change(slot,1);
-                GUILayout.EndHorizontal();
-                GUILayout.Space(5);
-            }
-            GUILayout.EndVertical();
-            GUILayout.Space(24);
-            GUILayout.BeginVertical(GUILayout.Width(230));
-            var portrait=GUILayoutUtility.GetRect(230,337,GUILayout.Width(230));
-            if(Event.current.type==EventType.Repaint)
-            {
-                if(outfitPreview==null)outfitPreview=new OutfitPreview();
-                if(outfitPreview.Ready)outfitPreview.Draw(portrait,selection);
-                else GUI.Label(portrait,L("Модель появится после загрузки ранчо","Model available after opening a ranch"),theme.Small);
-            }
-            GUILayout.BeginHorizontal();
-            if(Button("wardrobe-left",L("‹ Влево","‹ Left"),false,GUILayout.Width(111),GUILayout.Height(44)))
-                if(outfitPreview!=null)outfitPreview.Turn(-45);
-            GUILayout.Space(8);
-            if(Button("wardrobe-right",L("Вправо ›","Right ›"),false,GUILayout.Width(111),GUILayout.Height(44)))
-                if(outfitPreview!=null)outfitPreview.Turn(45);
-            GUILayout.EndHorizontal();
-            GUILayout.EndVertical();
-            GUILayout.EndHorizontal();
+            else DrawChat();
         }
 
         private void DrawTab(Page destination, string label)
