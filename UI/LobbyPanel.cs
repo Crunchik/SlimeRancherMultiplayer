@@ -723,7 +723,7 @@ namespace SlimeRancherMultiplayer
             if (Event.current.type==EventType.Repaint)
             {
                 Color prior=GUI.color;
-                GUI.color=new Color(.08f,.1f,.08f,Levels.isMainMenu()?.56f:.26f);
+                GUI.color=new Color(.09f,.055f,.085f,Levels.isMainMenu()?.61f:.28f);
                 GUI.DrawTexture(new Rect(0,0,Screen.width,Screen.height),Texture2D.whiteTexture);
                 GUI.color=prior;
             }
@@ -902,7 +902,7 @@ namespace SlimeRancherMultiplayer
                 : L("Кнопка входа появится после загрузки ранчо.", "Join becomes available after the ranch loads."))
                 : service == null ? L("Войдите в Steam. Если лобби недоступно, перезапустите игру через лаунчер.", "Sign in to Steam. If lobbies stay unavailable, restart the game from the launcher.")
                 : service.Status != null && (service.Status.StartsWith("Steam ready", StringComparison.Ordinal) || service.Status.StartsWith("Left lobby", StringComparison.Ordinal))
-                    ? L("До 8 игроков через Steam", "Up to 8 players via Steam") : TranslateStatus(service.Status);
+                    ? L("Создайте лобби или найдите друга в Steam", "Create a lobby or find a Steam friend") : TranslateStatus(service.Status);
             if (title != lastHeading)
             {
                 if (lastHeading != null && Event.current.type == EventType.Repaint) statusChangedAt = Time.realtimeSinceStartup;

@@ -5,17 +5,17 @@ namespace SlimeRancherMultiplayer
 {
     internal sealed class PanelTheme
     {
-        private static readonly Color32 Linen = new Color32(251,249,241,255);
-        private static readonly Color32 Paper = new Color32(255,254,249,255);
-        private static readonly Color32 Border = new Color32(212,214,203,255);
-        private static readonly Color32 Ocean = new Color32(15,76,64,255);
-        private static readonly Color32 Action = new Color32(21,101,83,255);
-        private static readonly Color32 Mint = new Color32(224,235,225,255);
-        private static readonly Color32 Shade = new Color32(239,237,226,255);
-        internal static readonly Color32 Ink = new Color32(39,45,41,255);
-        internal static readonly Color32 Muted = new Color32(88,97,89,255);
+        private static readonly Color32 Linen = new Color32(30,26,34,255);
+        private static readonly Color32 Paper = new Color32(48,37,44,255);
+        private static readonly Color32 Border = new Color32(97,75,78,255);
+        private static readonly Color32 Ocean = new Color32(239,155,100,255);
+        private static readonly Color32 Action = new Color32(255,187,120,255);
+        private static readonly Color32 Mint = new Color32(86,57,58,255);
+        private static readonly Color32 Shade = new Color32(58,46,53,255);
+        internal static readonly Color32 Ink = new Color32(255,244,227,255);
+        internal static readonly Color32 Muted = new Color32(223,203,191,255);
         internal static readonly Color32 Ready = Action;
-        internal static readonly Color32 Waiting = new Color32(171,93,26,255);
+        internal static readonly Color32 Waiting = new Color32(255,214,161,255);
         private readonly List<Texture2D> textures = new List<Texture2D>();
         internal readonly GUIStyle Shell, Sheet, Card, Title, HeroTitle, RailTitle, StatusText, Tool;
         internal readonly GUIStyle Body, Small, Section, Primary, Secondary, RailButton, RailActive, Field;
@@ -28,15 +28,15 @@ namespace SlimeRancherMultiplayer
             Card = Box(Paper,Border,12,12);
             Title = Label(25,Ink,FontStyle.Bold);
             HeroTitle = Label(25,Ink,FontStyle.Bold);
-            RailTitle = Label(19,Ink,FontStyle.Bold);
+            RailTitle = Label(19,Action,FontStyle.Bold);
             StatusText = Label(14,Muted,FontStyle.Normal);
             Body = Label(16,Ink,FontStyle.Normal);
             Small = Label(15,Muted,FontStyle.Normal);
             Section = Label(17,Ink,FontStyle.Bold);
-            Primary = Button(Action,Paper,Ocean,Action,Ocean);
+            Primary = Button(Action,Linen,Ocean,Action,Ink);
             Secondary = Button(Paper,Ink,Shade,Border,Action);
             RailButton = Button(Shade,Ink,Paper,Shade,Action);
-            RailActive = Button(Mint,Ocean,Mint,Action,Ocean);
+            RailActive = Button(Mint,Ink,Mint,Action,Ocean);
             Tool = Button(Shade,Muted,Paper,Shade,Action);
             Tool.fontSize=14;
             Tool.fontStyle=Secondary.fontStyle=RailButton.fontStyle=FontStyle.Normal;

@@ -42,6 +42,7 @@ internal static partial class Launcher
             }
         }
 
+        if(args.Length==0 && CloudUpdate.OpenNewer(cache))return 0;
         Application.EnableVisualStyles();
         try
         {

@@ -12,13 +12,13 @@ internal static partial class Launcher
 {
     internal sealed partial class Dashboard : Form
     {
-        static readonly Color Paper=Color.FromArgb(251,249,241), Ink=Color.FromArgb(39,45,41),
-            Secondary=Color.FromArgb(88,97,89), Pine=Color.FromArgb(21,101,83), Sand=Color.FromArgb(235,233,222),
-            Rule=Color.FromArgb(213,215,203), White=Color.FromArgb(255,254,249), Ocean=Color.FromArgb(15,76,64);
+        static readonly Color Paper=Color.FromArgb(30,26,34), Ink=Color.FromArgb(255,244,227),
+            Secondary=Color.FromArgb(223,203,191), Pine=Color.FromArgb(255,187,120), Sand=Color.FromArgb(58,46,53),
+            Rule=Color.FromArgb(97,75,78), White=Color.FromArgb(45,34,42), Ocean=Color.FromArgb(239,155,100);
         readonly Library library;
         readonly Meadow body=new Meadow();
         readonly Panel content=new Panel { BackColor=Paper };
-        readonly Button[] navigation=new Button[4];
+        readonly Button[] navigation=new Button[5];
         readonly Button play;
         readonly Label status;
         bool busy, installedOnly;
@@ -26,31 +26,32 @@ internal static partial class Launcher
         internal Dashboard(string cache)
         {
             library=new Library(cache);
+            cloud=new CloudUpdate(cache);
             AutoScaleMode=AutoScaleMode.None;
             ClientSize=new Size(1060,610);
             Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath);
             FormBorderStyle=FormBorderStyle.FixedSingle;
             MaximizeBox=false;
             StartPosition=FormStartPosition.CenterScreen;
-            Text="Slime Rancher Multiplayer   /   0.8.0";
+            Text="Slime Rancher Multiplayer "+CloudUpdate.Current;
             BackColor=Paper;
             DoubleBuffered=true;
             body.Size=ClientSize;
             Controls.Add(body);
             play=Add(body,"Играть",0,0,290,66,()=>Work(()=>Run(library.Cache,"launch",Report),"Игра запущена",true),true);
-            string[] pages={"Ранчо","Моды","Настройки","Сохранения"};
+            string[] pages={"Ранчо","Моды","Настройки","Сохранения","Обновления"};
             for(int i=0;i<pages.Length;i++)
             {
                 int target=i;
                 navigation[i]=Add(body,pages[i],0,0,228,48,()=>Render(target),false,true);
             }
-            content.SetBounds(280,84,748,456);
+            content.SetBounds(276,92,752,442);
             body.Controls.Add(content);
             status=LabelAt(body,"",36,560,876,36,16,false,Secondary);
             status.BackColor=Paper;
             FormClosing+=(s,e)=>e.Cancel=busy && e.CloseReason==CloseReason.UserClosing;
             FormClosed+=(s,e)=>{if(Icon!=null)Icon.Dispose();};
-            Shown+=(s,e)=>UpdateMotion();
+            Shown+=(s,e)=>{UpdateMotion(); if(Opacity>0 && cloud.Connected)CheckCloud(true);};
             Resize+=(s,e)=>UpdateMotion();
             Render(0);
         }
@@ -123,7 +124,7 @@ internal static partial class Launcher
                     g.TranslateTransform(2,2);
                     g.FillPath(fill,shape);
                     if(Focused && ShowFocusCues)
-                        using(var pen=new Pen(Normal==Pine?Ink:Pine,2))g.DrawPath(pen,shape);
+                        using(var pen=new Pen(Ink,2))g.DrawPath(pen,shape);
                     g.ResetTransform();
                 }
                 if(selected)using(var pen=new Pen(Pine,2))g.DrawLine(pen,12,Height-2,Width-12,Height-2);
@@ -242,9 +243,9 @@ internal static partial class Launcher
             page=section;
             bool home=page==0;
             content.Visible=!home;
-            play.SetBounds(home?44:844,home?404:12,home?236:180,52);
-            int[] starts={28,160,288,464};
-            int[] widths={120,116,164,188};
+            play.SetBounds(home?56:851,home?424:12,home?220:179,52);
+            int[] starts={26,147,260,421,600};
+            int[] widths={110,102,151,170,170};
             for (int i=0;i<navigation.Length;i++)
             {
                 var tab=(Key)navigation[i];
@@ -267,7 +268,8 @@ internal static partial class Launcher
             }
             else if(page==1) Mods();
             else if(page==2) Settings();
-            else Saves();
+            else if(page==3) Saves();
+            else Updates();
             content.ResumeLayout();
             if(home)play.Select();else navigation[section].Select();
         }
@@ -386,7 +388,7 @@ internal static partial class Launcher
                     g.FillPath(brush,path);
                     if(Focused && ShowFocusCues) using(var pen=new Pen(Ink,2))g.DrawPath(pen,path);
                 }
-                g.FillEllipse(Brushes.White,Checked?27:3,3,22,22);
+                using(var thumb=new SolidBrush(Checked?White:Ink))g.FillEllipse(thumb,Checked?27:3,3,22,22);
             }
         }
 
@@ -404,7 +406,7 @@ internal static partial class Launcher
             Option("Без дополнительных модов","Оставить включённым только мультиплеер",144,library.Safe,b=>library.Safe=b);
             Option("Закрывать лаунчер","После запуска игры",220,library.CloseOnPlay,b=>library.CloseOnPlay=b);
             Option("Фоновые эффекты","Движение пыльцы при открытии ранчо",296,!library.Still,b=>{ library.Still=!b; UpdateMotion(); });
-            for(int i=0;i<4;i++)Line(content,24,64+i*76,708,1);
+            for(int i=0;i<4;i++)Line(content,24,62+i*75,708,1);
             Add(content,"Открыть резервные копии",24,392,344,44,()=>Open(library.Backups));
             Add(content,"Открыть папку модов",388,392,344,44,()=>Open(library.Shelf));
             status.Text="Настройки сохраняются автоматически.";
@@ -432,7 +434,7 @@ internal static partial class Launcher
             Location=new Point(-8000,-8000);
             Opacity=0;
             Show();
-            for(int i=0;i<4;i++)
+            for(int i=0;i<5;i++)
             {
                 Render(i);
                 using(var bitmap=new Bitmap(body.Width,body.Height))

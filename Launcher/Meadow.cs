@@ -36,6 +36,11 @@ internal static partial class Launcher
                     g.DrawPolygon(p,new[]{new Point(-9,-5),new Point(0,-10),new Point(9,-5),new Point(9,5),new Point(0,10),new Point(-9,5)});
                     g.DrawLine(p,-9,-5,0,0);g.DrawLine(p,0,0,9,-5);g.DrawLine(p,0,0,0,10);
                 }
+                else if(name=="Обновления")
+                {
+                    g.DrawArc(p,-9,-9,18,18,38,295);
+                    g.DrawLines(p,new[]{new Point(9,-9),new Point(9,-3),new Point(3,-3)});
+                }
                 else
                 {
                     g.DrawRectangle(p,-9,-8,18,16);g.DrawRectangle(p,-5,1,10,7);g.DrawLine(p,-4,-4,3,-4);
@@ -58,7 +63,7 @@ internal static partial class Launcher
                 using(var art=Image.FromStream(stream))painting=new Bitmap(art);
                 timer.Tick+=(s,e)=>{
                     if(clock.ElapsedMilliseconds>1800){timer.Stop();clock.Stop();}
-                    Invalidate(new Rectangle(436,96,584,432));
+                    Invalidate(new Rectangle(522,100,490,420));
                 };
             }
             internal void Animate(bool enabled)
@@ -86,26 +91,33 @@ internal static partial class Launcher
                     g.TextRenderingHint=System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
                     using(var pen=new Pen(Rule))
                     {
-                        g.DrawLine(pen,40,76,1020,76);
-                        g.DrawLine(pen,40,548,1020,548);
+                        g.DrawLine(pen,32,76,1028,76);
+                        g.DrawLine(pen,32,548,1028,548);
                     }
-                    Write(g,"0.8.0",964,568,16,Secondary);
-                    if(home)
-                    {
-                        Write(g,"Slime Rancher",48,168,50,Ink,"Georgia");
-                        Write(g,"Multiplayer",48,224,50,Pine,"Georgia");
-                        Write(g,"Откройте F8 в игре, чтобы создать",48,320,18,Secondary);
-                        Write(g,"лобби или присоединиться к другу",48,348,18,Secondary);
-                    }
+                    Write(g,CloudUpdate.Current,958,568,16,Secondary);
                     var state=g.Save();
-                    int w=home?584:208;
-                    g.TranslateTransform(home?436:40,100);
-                    using(var shape=Round(w,424,24))
+                    int w=home?996:207;
+                    g.TranslateTransform(32,96);
+                    using(var shape=Round(w,428,24))
                     {
                         g.SetClip(shape);
-                        float sw=painting.Height*w/424f;
-                        float left=Math.Min(painting.Width-sw,painting.Width*.695f-sw*.5f);
-                        g.DrawImage(painting,new Rectangle(0,0,w,424),left,0,sw,painting.Height,GraphicsUnit.Pixel);
+                        float sourceHeight=Math.Min(painting.Height,painting.Width*428f/w);
+                        float sourceWidth=sourceHeight*w/428f;
+                        float left=Math.Min(painting.Width-sourceWidth,painting.Width*.695f-sourceWidth*.5f);
+                        g.DrawImage(painting,new Rectangle(0,0,w,428),left,(painting.Height-sourceHeight)*.50f,sourceWidth,sourceHeight,GraphicsUnit.Pixel);
+                        if(home)
+                        {
+                            using(var shade=new LinearGradientBrush(new Rectangle(0,0,996,429),
+                                Color.FromArgb(250,35,25,32),Color.FromArgb(0,35,25,32),0f))
+                            {
+                                shade.Blend=new Blend {Positions=new[]{0f,.42f,.75f,1f},Factors=new[]{0f,.26f,1f,1f}};
+                                g.FillRectangle(shade,0,0,996,429);
+                            }
+                            Write(g,"Slime Rancher",28,100,64,Ink,"Trebuchet MS");
+                            Write(g,"Multiplayer",29,169,58,Pine,"Trebuchet MS");
+                            Write(g,"Создайте лобби или найдите друга",33,255,19,Ink);
+                            Write(g,"в игровом меню F8",33,282,19,Ink);
+                        }
                     }
                     g.Restore(state);
                 }
@@ -131,7 +143,7 @@ internal static partial class Launcher
                 using(var seed=new SolidBrush(Color.FromArgb((int)(210*Math.Sin(t*Math.PI)),White)))
                     for(int i=0;i<22;i++)
                     {
-                        float x=456+(i*183)%498+22*rise;
+                        float x=537+(i*183)%443+22*rise;
                         float y=474-(i*47)%120-(48+i%4*24)*rise;
                         g.FillEllipse(seed,x,y,3+i%4,3);
                     }
