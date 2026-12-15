@@ -74,7 +74,7 @@ namespace SlimeRancherMultiplayer
 
         private static bool Similar(EntityState a, EntityState b)
         {
-            return a.Expression==b.Expression && Math.Abs(a.X-b.X)<.003f && Math.Abs(a.Y-b.Y)<.003f && Math.Abs(a.Z-b.Z)<.003f
+            return a.Expression==b.Expression && a.ContactDamage==b.ContactDamage && a.PullBlocked==b.PullBlocked && Math.Abs(a.X-b.X)<.003f && Math.Abs(a.Y-b.Y)<.003f && Math.Abs(a.Z-b.Z)<.003f
                 && Math.Abs(a.Yaw-b.Yaw)<.35f && Math.Abs(a.Pitch-b.Pitch)<.6f && Math.Abs(a.Roll-b.Roll)<.6f
                 && Math.Abs(a.VX-b.VX)<.1f && Math.Abs(a.VY-b.VY)<.1f && Math.Abs(a.VZ-b.VZ)<.1f;
         }

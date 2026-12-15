@@ -63,7 +63,7 @@ internal static partial class Launcher
                 using(var art=Image.FromStream(stream))painting=new Bitmap(art);
                 timer.Tick+=(s,e)=>{
                     if(clock.ElapsedMilliseconds>1800){timer.Stop();clock.Stop();}
-                    Invalidate(new Rectangle(522,100,490,420));
+                    Invalidate(new Rectangle(484,111,507,219));
                 };
             }
             internal void Animate(bool enabled)
@@ -85,49 +85,73 @@ internal static partial class Launcher
                 home=index==0;
                 using(var g=Graphics.FromImage(landscape))
                 {
-                    g.Clear(Paper);
+                    g.Clear(DeepRim);
                     g.SmoothingMode=SmoothingMode.AntiAlias;
                     g.InterpolationMode=InterpolationMode.HighQualityBicubic;
                     g.TextRenderingHint=System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
-                    using(var pen=new Pen(Rule))
+                    Fill(g,new Rectangle(6,5,1048,593),26,Rim);
+                    Fill(g,new Rectangle(19,81,235,454),21,Paper);
+                    Fill(g,new Rectangle(264,81,776,454),21,Paper);
+                    Fill(g,new Rectangle(264,548,776,49),18,Sand);
+                    DrawBadge(g);
+                    Write(g,"Slime Rancher",86,21,29,Ink,"Segoe UI Semibold");
+                    Write(g,"Multiplayer",295,27,21,Ink,"Segoe UI Semibold");
+                    Write(g,"v"+CloudUpdate.Current,966,564,15,Secondary);
+                    Write(g,"F8",93,456,24,Ink,"Segoe UI Semibold");
+                    Write(g,"Меню в игре",67,485,15,Secondary);
+                    if (home)
                     {
-                        g.DrawLine(pen,32,76,1028,76);
-                        g.DrawLine(pen,32,548,1028,548);
+                        DrawRanch(g,288,104,729,237);
+                        Fill(g,new Rectangle(292,355,720,159),20,Sand);
+                        Write(g,"Сетевое ранчо",320,375,27,Ink,"Segoe UI Semibold");
+                        Write(g,"Создайте лобби или войдите к другу через F8.",320,414,17,Secondary);
                     }
-                    Write(g,CloudUpdate.Current,958,568,16,Secondary);
-                    var state=g.Save();
-                    int w=home?996:207;
-                    g.TranslateTransform(32,96);
-                    using(var artPanel=new Bitmap(w,428))
-                    using(var artGraphics=Graphics.FromImage(artPanel))
-                    {
-                        artGraphics.TextRenderingHint=System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
-                        artGraphics.InterpolationMode=InterpolationMode.HighQualityBicubic;
-                        float sourceHeight=Math.Min(painting.Height,painting.Width*428f/w);
-                        float sourceWidth=sourceHeight*w/428f;
-                        float left=Math.Min(painting.Width-sourceWidth,painting.Width*.695f-sourceWidth*.5f);
-                        artGraphics.DrawImage(painting,new Rectangle(0,0,w,428),left,(painting.Height-sourceHeight)*.50f,sourceWidth,sourceHeight,GraphicsUnit.Pixel);
-                        if(home)
-                        {
-                            using(var shade=new LinearGradientBrush(new Rectangle(0,0,996,429),
-                                Color.FromArgb(248,17,51,70),Color.FromArgb(0,17,51,70),0f))
-                            {
-                                shade.Blend=new Blend {Positions=new[]{0f,.42f,.75f,1f},Factors=new[]{0f,.26f,1f,1f}};
-                                artGraphics.FillRectangle(shade,0,0,996,429);
-                            }
-                            Write(artGraphics,"Slime Rancher",28,100,64,White,"Trebuchet MS");
-                            Write(artGraphics,"Multiplayer",29,169,58,Ocean,"Trebuchet MS");
-                            Write(artGraphics,"Создайте лобби или найдите друга",33,255,19,White);
-                            Write(artGraphics,"в игровом меню F8",33,282,19,White);
-                        }
-                        using(var brush=new TextureBrush(artPanel,WrapMode.Clamp))
-                        using(var shape=Round(w,428,24))
-                            g.FillPath(brush,shape);
-                    }
-                    g.Restore(state);
                 }
                 Animate(on);
             }
+            private static void Fill(Graphics g,Rectangle bounds,int radius,Color color)
+            {
+                GraphicsState saved=g.Save();
+                g.TranslateTransform(bounds.Left,bounds.Top);
+                using(var shape=Round(bounds.Width,bounds.Height,radius))
+                using(var brush=new SolidBrush(color))g.FillPath(brush,shape);
+                g.Restore(saved);
+            }
+
+            private static void DrawBadge(Graphics g)
+            {
+                using(var outline=new SolidBrush(White))
+                using(var pink=new SolidBrush(Pine))
+                using(var eyes=new SolidBrush(Ink))
+                {
+                    g.FillEllipse(outline,27,16,45,43);
+                    g.FillEllipse(pink,31,20,37,35);
+                    g.FillEllipse(eyes,40,34,4,5);
+                    g.FillEllipse(eyes,55,34,4,5);
+                    using(var smile=new Pen(Ink,2))g.DrawArc(smile,45,35,10,9,12,155);
+                }
+            }
+
+            private void DrawRanch(Graphics g,int x,int y,int width,int height)
+            {
+                using(var panel=new Bitmap(width,height))
+                {
+                    using(var art=Graphics.FromImage(panel))
+                    {
+                        art.InterpolationMode=InterpolationMode.HighQualityBicubic;
+                        float h=Math.Min(painting.Height,painting.Width*height/(float)width);
+                        float w=h*width/height;
+                        art.DrawImage(painting,new Rectangle(0,0,width,height),(painting.Width-w)*.55f,
+                            (painting.Height-h)*.51f,w,h,GraphicsUnit.Pixel);
+                    }
+                    GraphicsState saved=g.Save();
+                    g.TranslateTransform(x,y);
+                    using(var brush=new TextureBrush(panel,WrapMode.Clamp))
+                    using(var shape=Round(width,height,21))g.FillPath(brush,shape);
+                    g.Restore(saved);
+                }
+            }
+
             internal void PaintSlice(Graphics g,Rectangle bounds)
             {
                 g.DrawImage(landscape,new Rectangle(0,0,bounds.Width,bounds.Height),bounds,GraphicsUnit.Pixel);
@@ -148,8 +172,8 @@ internal static partial class Launcher
                 using(var seed=new SolidBrush(Color.FromArgb((int)(210*Math.Sin(t*Math.PI)),White)))
                     for(int i=0;i<22;i++)
                     {
-                        float x=537+(i*183)%443+22*rise;
-                        float y=474-(i*47)%120-(48+i%4*24)*rise;
+                        float x=486+(i*183)%477+22*rise;
+                        float y=319-(i*47)%85-(35+i%4*18)*rise;
                         g.FillEllipse(seed,x,y,3+i%4,3);
                     }
             }

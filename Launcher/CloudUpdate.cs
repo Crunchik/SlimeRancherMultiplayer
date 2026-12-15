@@ -10,7 +10,7 @@ internal static partial class Launcher
 {
     internal sealed class CloudUpdate
     {
-        internal const string Current = "0.9.6";
+        internal const string Current = "0.9.7";
         internal const string Repository = "https://github.com/Crunchik/SlimeRancherMultiplayer";
         private const string Api = "https://api.github.com/repos/Crunchik/SlimeRancherMultiplayer/contents/";
         private const int Limit = 32 * 1024 * 1024;
@@ -130,7 +130,11 @@ internal static partial class Launcher
             catch(InvalidOperationException){return null;}
         }
 
-        internal ReleaseInfo Check(){ return FetchManifest(ReadToken()); }
+        internal ReleaseInfo Check()
+        {
+            try { return FetchManifest(null); }
+            catch (AccessUnavailable) { return FetchManifest(ReadToken()); }
+        }
         static ReleaseInfo FetchManifest(string key)
         {
             using(var buffer=new MemoryStream())
@@ -149,7 +153,15 @@ internal static partial class Launcher
             try
             {
                 using(var output=File.Open(pending,FileMode.CreateNew,FileAccess.Write,FileShare.None))
-                    Read("builds/"+release.Name,ReadToken(),release.Bytes,output);
+                {
+                    string path="builds/"+release.Name;
+                    try { Read(path,null,release.Bytes,output); }
+                    catch (AccessUnavailable)
+                    {
+                        output.SetLength(0);
+                        Read(path,ReadToken(),release.Bytes,output);
+                    }
+                }
                 Verify(pending,release);
                 if(File.Exists(file))File.Replace(pending,file,null);
                 else File.Move(pending,file);
@@ -188,7 +200,7 @@ internal static partial class Launcher
                     request.ReadWriteTimeout=12000;
                     if(redirects==0)
                     {
-                        request.Headers[HttpRequestHeader.Authorization]="Bearer "+key;
+                        if (key != null) request.Headers[HttpRequestHeader.Authorization]="Bearer "+key;
                         request.Headers["X-GitHub-Api-Version"]="2022-11-28";
                     }
                     using(var response=(HttpWebResponse)request.GetResponse())

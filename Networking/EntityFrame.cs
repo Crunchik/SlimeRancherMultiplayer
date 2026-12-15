@@ -7,7 +7,8 @@ namespace SlimeRancherMultiplayer
     {
         internal long Id;
         internal short Species;
-        internal byte Expression;
+        internal byte Expression, ContactDamage;
+        internal bool PullBlocked;
         internal float X, Y, Z, Yaw, Pitch, Roll, VX, VY, VZ;
     }
 
@@ -18,7 +19,7 @@ namespace SlimeRancherMultiplayer
         internal const int MaxParts = 16;
         internal const int Capacity = BatchSize * MaxParts;
         private const int HeaderSize = 20;
-        private const int RecordSize = 30;
+        private const int RecordSize = 31;
         private static sbyte Speed(float v) { return (sbyte)Math.Round(Math.Max(-127, Math.Min(127, v * 4))); }
 
         internal ulong Session;
@@ -50,7 +51,8 @@ namespace SlimeRancherMultiplayer
                     writer.Write(entry.Y);
                     writer.Write(entry.Z);
                     writer.Write((ushort)Math.Round(((entry.Yaw+360f)%360f)*65535.0/360.0));
-                    writer.Write(entry.Expression);
+                    writer.Write((byte)(entry.Expression | (entry.PullBlocked ? 128 : 0)));
+                    writer.Write(entry.ContactDamage);
                     writer.Write((byte)(entry.Pitch * 255 / 360));
                     writer.Write((byte)(entry.Roll * 255 / 360));
                     writer.Write(Speed(entry.VX));
@@ -85,8 +87,10 @@ namespace SlimeRancherMultiplayer
                 {
                     var state = new EntityState { Id = reader.ReadInt64(), Species = reader.ReadInt16(),
                         X = reader.ReadSingle(), Y = reader.ReadSingle(), Z = reader.ReadSingle(), Yaw = reader.ReadUInt16()*(360f/65535), Expression=reader.ReadByte(),
-                        Pitch = reader.ReadByte() * (360f / 255), Roll = reader.ReadByte() * (360f / 255),
+                        ContactDamage=reader.ReadByte(), Pitch = reader.ReadByte() * (360f / 255), Roll = reader.ReadByte() * (360f / 255),
                         VX = reader.ReadSByte() / 4f, VY = reader.ReadSByte() / 4f, VZ = reader.ReadSByte() / 4f };
+                    state.PullBlocked=(state.Expression&128)!=0;
+                    state.Expression&=127;
                     if (!IsValid(state)) return false;
                     records[i] = state;
                 }

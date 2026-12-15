@@ -76,8 +76,8 @@ namespace SlimeRancherMultiplayer
                 if(source && f.Kind==WorldMessage.Pull && f.Actor==testId && !sentCapture)
                 {
                     var eye=smokeHen.transform.position-Vector3.up*.1f;
-                    if(!EntityMirrors.Pull(scene,testId,eye,probeBag))continue;
-                    if(EntityMirrors.Pull(scene,testId,eye,new GuestBag()))throw new Exception("duplicate actor");
+                    if(!probeMirrors.Pull(scene,testId,eye,probeBag))continue;
+                    if(probeMirrors.Pull(scene,testId,eye,new GuestBag()))throw new Exception("duplicate actor");
                     sentCapture=true;
                     Debug.Log("[PAIR] host accepted one pickup, rejected duplicate");
                 }

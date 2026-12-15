@@ -21,7 +21,7 @@ internal static partial class Launcher
             LabelAt(content,"Установлена версия "+CloudUpdate.Current,27,64,670,34,17,false,Secondary);
             Line(content,24,112,708,1);
             string title=available!=null?"Доступна версия "+available.Version :
-                checking?"Проверяем обновления":accessUnavailable?"Сборки в приватном репозитории":"Обновления лаунчера";
+                checking?"Проверяем обновления":accessUnavailable?"GitHub не ответил на запрос":"Обновления лаунчера";
             LabelAt(content,title,27,130,674,48,25,true,Ink);
             var detail=LabelAt(content,cloudStatus ?? "Лаунчер проверяет обновления при запуске.",
                 27,180,672,66,16,false,Secondary);

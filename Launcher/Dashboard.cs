@@ -15,6 +15,7 @@ internal static partial class Launcher
         static readonly Color Paper=Color.FromArgb(183,231,236), Ink=Color.FromArgb(34,54,67),
             Secondary=Color.FromArgb(52,86,102), Pine=Color.FromArgb(200,45,103), Sand=Color.FromArgb(214,243,239),
             Rule=Color.FromArgb(130,202,214), White=Color.FromArgb(244,253,248), Ocean=Color.FromArgb(235,240,145);
+        static readonly Color Rim=Color.FromArgb(52,179,213), DeepRim=Color.FromArgb(22,139,172);
         readonly Library library;
         readonly Meadow body=new Meadow();
         readonly Panel content=new Panel { BackColor=Paper };
@@ -48,9 +49,9 @@ internal static partial class Launcher
             }
             content.SetBounds(276,92,752,442);
             body.Controls.Add(content);
-            status=LabelAt(body,"",36,560,876,36,16,false,Secondary);
-            status.BackColor=Paper;
-            quickUpdate=Add(body,"Обновить",774,554,142,48,InstallCloud,true);
+            status=LabelAt(body,"",298,555,608,37,15,false,Secondary);
+            status.BackColor=Sand;
+            quickUpdate=Add(body,"Обновить",790,551,168,44,InstallCloud,true);
             quickUpdate.Visible=false;
             FormClosing+=(s,e)=>e.Cancel=busy && e.CloseReason==CloseReason.UserClosing;
             FormClosed+=(s,e)=>{if(Icon!=null)Icon.Dispose();};
@@ -291,16 +292,14 @@ internal static partial class Launcher
             page=section;
             bool home=page==0;
             content.Visible=!home;
-            play.SetBounds(home?56:851,home?424:12,home?220:179,52);
-            int[] starts={26,147,260,421,600};
-            int[] widths={110,102,151,170,170};
+            play.SetBounds(home?320:859,home?448:22,home?662:154,home?58:42);
             for (int i=0;i<navigation.Length;i++)
             {
                 var tab=(Key)navigation[i];
-                tab.SetBounds(starts[i],16,widths[i],44);
+                tab.SetBounds(33,104+i*60,207,54);
                 bool selected=i==section;
-                tab.Normal=selected?Ocean:Paper;
-                tab.Over=selected?Ocean:Sand;
+                tab.Normal=selected?Ocean:Sand;
+                tab.Over=selected?Ocean:White;
                 tab.Down=Rule;
                 tab.ForeColor=Ink;
                 tab.Invalidate();
@@ -320,7 +319,7 @@ internal static partial class Launcher
             else Updates();
             bool offer=available!=null && page!=4;
             quickUpdate.Visible=offer;
-            status.Width=offer?712:876;
+            status.Width=offer?470:625;
             if(offer)status.Text="Доступна версия "+available.Version;
             if(available!=null && page!=4)
             {

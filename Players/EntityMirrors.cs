@@ -24,11 +24,17 @@ namespace SlimeRancherMultiplayer
             internal readonly MotionTrack Track = new MotionTrack(.112f);
             internal float PulledUntil;
             internal uint Sequence;
-            internal bool Slime, Bird;
+            internal bool Slime, Bird, PullBlocked;
+            internal SlimeSounds Sounds;
+            internal byte Expression;
+            internal float NextSound;
+            internal float LastUpdate;
+            internal bool HasUpdate;
+            internal DamagePlayerOnTouch Touch;
             internal float Step, Activity, Bounce, LastVertical;
             internal Vector3 LastPoint;
 
-            internal void Render(float now, float dt)
+            internal void Render(float now, float dt, Vector3 listener)
             {
                 if (Root==null) return;
                 Vector3 point;
@@ -44,8 +50,13 @@ namespace SlimeRancherMultiplayer
                     if (Slime)
                     {
                         // Deform the visual only. Keep the network point and aim independent.
-                        if (LastVertical < -1f && vertical > LastVertical*.4f)
+                        if (LastVertical < -1.35f && vertical > LastVertical * .4f)
+                        {
                             Bounce = Mathf.Min(.115f, -LastVertical*.018f);
+                            if (Sounds != null) PlaySound(Sounds.bounceCue, now, listener, point);
+                        }
+                        if (LastVertical < .35f && vertical > 1.6f && Sounds != null)
+                            PlaySound(Sounds.jumpCue != null ? Sounds.jumpCue : Sounds.voiceJumpCue, now, listener, point);
                         LastVertical = vertical;
                         Bounce = Mathf.MoveTowards(Bounce,0f,dt*.73f);
                         Activity = Mathf.Lerp(Activity,Mathf.Min(.095f,Mathf.Abs(vertical)*.019f)-Bounce,ease);
@@ -62,10 +73,52 @@ namespace SlimeRancherMultiplayer
                 }
                 Root.transform.SetPositionAndRotation(point,facing);
                 if(Hull!=null)Hull.Move();
+                if (Touch != null && now - LastUpdate > .8f) Touch.SetBlocked(true);
+            }
+
+            internal void PlaySound(SECTR_AudioCue cue, float now, Vector3 listener, Vector3 point)
+            {
+                if (cue == null || Application.isBatchMode || now < NextSound || (point-listener).sqrMagnitude > 400f) return;
+                NextSound = now + .22f;
+                SECTR_AudioSystem.Play(cue, point, false);
             }
         }
 
         private static readonly System.Reflection.FieldInfo ActorTransform = AccessTools.Field(typeof(ActorModel), "transform");
+        private static readonly System.Reflection.FieldInfo SlimeCues = AccessTools.Field(typeof(SlimeAudio), "slimeSounds");
+        private static readonly System.Reflection.FieldInfo DamageAmount = AccessTools.Field(typeof(DamagePlayerOnTouch), "damagePerTouch");
+        private static readonly System.Reflection.FieldInfo DamageRepeat = AccessTools.Field(typeof(DamagePlayerOnTouch), "repeatTime");
+        private static readonly System.Reflection.FieldInfo DamageBlocked = AccessTools.Field(typeof(DamagePlayerOnTouch), "blocked");
+        private readonly Dictionary<Vacuumable, float> harvestRequests = new Dictionary<Vacuumable, float>();
+        private readonly List<Vacuumable> expiredHarvests = new List<Vacuumable>();
+
+        // The native garden setup waits for Vacuumable.Pending before ejecting ripe produce.
+        internal void ExpireHarvests(float now)
+        {
+            expiredHarvests.Clear();
+            foreach (var request in harvestRequests)
+                if (request.Key == null || now >= request.Value) expiredHarvests.Add(request.Key);
+            foreach (var harvest in expiredHarvests)
+            {
+                if (harvest != null) harvest.Pending = false;
+                harvestRequests.Remove(harvest);
+            }
+        }
+
+        private static bool CanHarvest(Transform actor, ActorModel model)
+        {
+            var crop = actor.GetComponent<ResourceCycle>();
+            var produce = model as ProduceModel;
+            return crop != null && crop.vacuumableWhenRipe && produce != null && produce.state == ResourceCycle.State.RIPE;
+        }
+
+        private static bool CanBePulled(Transform actor, ActorModel model, Vacuumable vacuum, Rigidbody body)
+        {
+            if (vacuum == null || body == null || vacuum.size != Vacuumable.Size.NORMAL || vacuum.isHeld() || vacuum.isCaptive()) return false;
+            if (body.isKinematic) return CanHarvest(actor, model);
+            return vacuum.enabled && vacuum.canCapture();
+        }
+
         private const float InterestDistanceSquared = 2500f;
         private readonly List<Candidate> nearby = new List<Candidate>();
         private readonly EntityState[] records = new EntityState[EntityFrame.Capacity];
@@ -105,7 +158,7 @@ namespace SlimeRancherMultiplayer
             foreach (var pair in mirrors)
             {
                 Mirror mirror = pair.Value;
-                if (mirror.Root == null) continue;
+                if (mirror.Root == null || mirror.PullBlocked) continue;
                 float score = AimScore(aim, mirror.Root.transform.position + Vector3.up * .12f);
                 if (score >= best || !ammo.CouldAddToSlot((Identifiable.Id)mirror.Species)) continue;
                 target = pair.Key;
@@ -127,10 +180,10 @@ namespace SlimeRancherMultiplayer
 
         internal static bool ApplyPull(SceneContext scene, long target, Vector3 start)
         {
-            return Pull(scene, target, start, null);
+            return new EntityMirrors().Pull(scene, target, start, null);
         }
 
-        internal static bool Pull(SceneContext scene, long target, Vector3 start, GuestBag bag)
+        internal bool Pull(SceneContext scene, long target, Vector3 start, GuestBag bag)
         {
             ActorModel model;
             if (!scene.GameModel.AllActors().TryGetValue(target, out model) || !Supports(model.ident)) return false;
@@ -138,15 +191,28 @@ namespace SlimeRancherMultiplayer
             if (actor == null || !actor.gameObject.activeInHierarchy) return false;
             var vacuumable = actor.GetComponent<Vacuumable>();
             var body = actor.GetComponent<Rigidbody>();
-            if (vacuumable == null || vacuumable.size != Vacuumable.Size.NORMAL || body == null || body.isKinematic) return false;
+            if (!CanBePulled(actor, model, vacuumable, body) || (bag != null && !bag.CanTake(model.ident))) return false;
             Vector3 from = start + Vector3.up * 1.1f;
-            Vector3 movement = from - actor.position;
-            if (movement.sqrMagnitude > 81 || !vacuumable.enabled || !vacuumable.canCapture() || vacuumable.isHeld()
-                || vacuumable.isCaptive() || (bag != null && !bag.CanTake(model.ident))) return false;
-            foreach(var contact in Physics.RaycastAll(from,-movement.normalized,movement.magnitude,Physics.DefaultRaycastLayers,QueryTriggerInteraction.Ignore))
+            Vector3 point = actor.position;
+            var collider = actor.GetComponentInChildren<Collider>();
+            if (collider != null) point = collider.bounds.center;
+            // Keep the ray just above the crop's feet on slopes and planting beds.
+            point.y = Mathf.Max(point.y, actor.position.y + .12f);
+            Vector3 movement = from - point;
+            if (movement.sqrMagnitude > 81f) return false;
+            foreach (var contact in Physics.RaycastAll(from, -movement.normalized, movement.magnitude,
+                Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore))
             {
-                if(contact.transform.IsChildOf(actor) || contact.transform.GetComponent<RemoteBody>()!=null || contact.transform.GetComponent<ReplicaResources>()!=null)continue;
+                if (contact.transform.IsChildOf(actor) || contact.transform.GetComponent<RemoteBody>() != null ||
+                    contact.transform.GetComponent<ReplicaResources>() != null ||
+                    (scene.Player != null && contact.transform.IsChildOf(scene.Player.transform))) continue;
                 return false;
+            }
+            if (body.isKinematic)
+            {
+                vacuumable.Pending = true;
+                harvestRequests[vacuumable] = Time.realtimeSinceStartup + .5f;
+                return true;
             }
             if (movement.sqrMagnitude <= 4f && bag != null)
             {
@@ -171,10 +237,14 @@ namespace SlimeRancherMultiplayer
                 Vector3 speed = body == null || body.isKinematic ? Vector3.zero : body.velocity;
                 var entry = new EntityState { Id = candidate.Actor.actorId, Species = (short)candidate.Actor.ident,
                     X = position.x, Y = position.y, Z = position.z, Yaw = angles.y, Pitch = angles.x, Roll = angles.z, VX = speed.x, VY = speed.y, VZ = speed.z };
+                entry.PullBlocked = !CanBePulled(candidate.Transform, candidate.Actor, candidate.Transform.GetComponent<Vacuumable>(), body);
                 if(Identifiable.IsSlime(candidate.Actor.ident))
                 {
                     var app=candidate.Transform.GetComponentInChildren<SlimeAppearanceApplicator>();
                     if(app!=null && (int)app.SlimeExpression<=20)entry.Expression=(byte)app.SlimeExpression;
+                    var contact = candidate.Transform.GetComponent<DamagePlayerOnTouch>();
+                    if (contact != null && contact.enabled && !(bool)DamageBlocked.GetValue(contact))
+                        entry.ContactDamage = (byte)Mathf.Clamp((int)DamageAmount.GetValue(contact), 0, byte.MaxValue);
                 }
                 if (!EntityFrame.IsValid(entry)) continue;
                 records[count++] = entry;
@@ -246,9 +316,39 @@ namespace SlimeRancherMultiplayer
                     mirror = new Mirror { Root = root, Visual=root.GetComponent<ReplicaResources>(), Hull=root.GetComponent<SlimeHull>(), Species = entry.Species, LastPoint=position,
                         Slime=Identifiable.IsSlime(type), Bird=Identifiable.IsAnimal(type) };
                     if(mirror.Hull!=null)mirror.Hull.Move();
+                    if (mirror.Slime && example != null)
+                    {
+                        var audio = example.GetComponentInChildren<SlimeAudio>(true);
+                        if (audio != null) mirror.Sounds = (SlimeSounds)SlimeCues.GetValue(audio);
+                    }
                     mirrors.Add(entry.Id, mirror);
                 }
-                if(mirror.Slime)mirror.Visual.SetExpression(entry.Expression);
+                mirror.PullBlocked = entry.PullBlocked;
+                if (mirror.Slime)
+                {
+                    mirror.Visual.SetExpression(entry.Expression);
+                    if (mirror.Sounds != null && mirror.HasUpdate && mirror.Expression != entry.Expression)
+                    {
+                        var expression = (SlimeFace.SlimeExpression)entry.Expression;
+                        if (expression == SlimeFace.SlimeExpression.ChompOpen)
+                            mirror.PlaySound(mirror.Sounds.chompCue, now, scene.Player.transform.position, position);
+                        if (expression == SlimeFace.SlimeExpression.AttackTelegraph)
+                            mirror.PlaySound(mirror.Sounds.attackCue, now, scene.Player.transform.position, position);
+                    }
+                    mirror.Expression = entry.Expression;
+                    if (mirror.Hull != null && (mirror.Touch != null || entry.ContactDamage != 0))
+                    {
+                        if (mirror.Touch == null)
+                        {
+                            mirror.Touch = mirror.Hull.Shape.gameObject.AddComponent<DamagePlayerOnTouch>();
+                            DamageRepeat.SetValue(mirror.Touch, .8f);
+                        }
+                        DamageAmount.SetValue(mirror.Touch, (int)entry.ContactDamage);
+                        mirror.Touch.SetBlocked(entry.ContactDamage == 0);
+                    }
+                }
+                mirror.HasUpdate = true;
+                mirror.LastUpdate = now;
                 mirror.Sequence = frame.Sequence;
                 mirror.Track.Push(frame.Stamp,now,position,rotation,new Vector3(entry.VX,entry.VY,entry.VZ));
             }
@@ -462,7 +562,27 @@ namespace SlimeRancherMultiplayer
                 nextVisibilityRefresh = now + 0.16f;
                 RefreshLocalVisibility(scene);
             }
-            foreach (Mirror mirror in mirrors.Values) mirror.Render(now,Time.unscaledDeltaTime);
+            if (scene == null || scene.Player == null) return;
+            Vector3 listener = scene.Player.transform.position;
+            foreach (Mirror mirror in mirrors.Values) mirror.Render(now, Time.unscaledDeltaTime, listener);
+        }
+
+        internal bool ProbeSlimeContact(long id, SceneContext scene)
+        {
+            Mirror mirror;
+            if (!mirrors.TryGetValue(id, out mirror) || mirror.Touch == null ||
+                !(mirror.Touch is ControllerCollisionListener) || mirror.Sounds == null ||
+                (mirror.Sounds.bounceCue == null && mirror.Sounds.jumpCue == null)) return false;
+            var player = scene.GameModel.GetPlayerModel();
+            var health = player.currHealth;
+            var hit = typeof(DamagePlayerOnTouch).GetMethod("TryToDamage",
+                System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+            hit.Invoke(mirror.Touch,new object[]{scene.Player});
+            bool lostHealth = player.currHealth < health;
+            player.SetHealth(health);
+            mirror.PlaySound(mirror.Sounds.bounceCue ?? mirror.Sounds.jumpCue, Time.realtimeSinceStartup,
+                scene.Player.transform.position, mirror.Root.transform.position);
+            return lostHealth;
         }
 
         internal void MarkPull(long id,float now)
@@ -497,6 +617,7 @@ namespace SlimeRancherMultiplayer
         {
             foreach (Mirror mirror in mirrors.Values) if (mirror.Root != null) UnityEngine.Object.Destroy(mirror.Root);
             mirrors.Clear();
+            ExpireHarvests(float.PositiveInfinity);
             examples.Clear();
             captured.Clear();
             windows.Clear();
@@ -550,12 +671,15 @@ namespace SlimeRancherMultiplayer
         {
             if(faceMesh==null || face==null || code==lastExpression)return false;
             lastExpression=code;
-            var state=face.GetExpressionFace((SlimeFace.SlimeExpression)code);
-            if(state.Eyes==null || state.Mouth==null)return false;
-            slots[slots.Length-2]=state.Eyes;
-            slots[slots.Length-1]=state.Mouth;
-            faceMesh.sharedMaterials=slots;
-            return true;
+            foreach (var state in face.ExpressionFaces)
+            {
+                if ((byte)state.SlimeExpression != code || state.Eyes == null || state.Mouth == null) continue;
+                slots[slots.Length-2] = state.Eyes;
+                slots[slots.Length-1] = state.Mouth;
+                faceMesh.sharedMaterials = slots;
+                return true;
+            }
+            return false;
         }
         internal readonly List<Mesh> Meshes = new List<Mesh>();
         internal readonly List<Material> Materials = new List<Material>();

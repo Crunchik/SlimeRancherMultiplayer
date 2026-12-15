@@ -257,6 +257,13 @@ internal static class LobbyProtocolTests
         var encoded = EntityFrame.Encode(1, 10, 0, 2, records, 0, 12);
         Check(encoded.Length <= ChatFrame.MaximumSize && EntityFrame.TryDecode(encoded, out first), "packet fits Steam receive buffer");
         Check(first.Records[0].VX == -2.25f && first.Records[0].VZ == 31.75f && Math.Abs(first.Records[0].Roll - 90) < 2, "speed and rotation");
+        records[0].PullBlocked = true;
+        records[0].ContactDamage = 21;
+        EntityFrame interaction;
+        Check(EntityFrame.TryDecode(EntityFrame.Encode(1,12,0,1,records,0,1),out interaction) &&
+            interaction.Records[0].PullBlocked && interaction.Records[0].ContactDamage==21,"harvest eligibility and contact damage round trip");
+        records[0].PullBlocked = false;
+        records[0].ContactDamage = 0;
         var overlap = new EntityAssembly();
         Check(overlap.Accept(second, out accepted) == null && overlap.Accept(first, out accepted) == null, "overlap");
         EntityFrame third;
@@ -268,7 +275,7 @@ internal static class LobbyProtocolTests
         Check(!EntityFrame.TryDecode(EntityFrame.Encode(1, 8, 0, 1, records, 0, 1), out first), "invalid actor position rejected");
         Check(EntityFrame.TryDecode(EntityFrame.Encode(1, 9, 0, 1, records, 0, 0), out first)
             && assemble.Accept(first, out accepted)[0].Length == 0 && assemble.Accept(second, out accepted) == null, "new empty snapshot supersedes previous actors");
-        Console.WriteLine("PASS 36 world and actor protocol checks");
+        Console.WriteLine("PASS 37 world and actor protocol checks");
     }
 
     private static void CheckChatFrames()

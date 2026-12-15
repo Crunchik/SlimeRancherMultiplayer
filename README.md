@@ -2,9 +2,9 @@
 
 Кооперативный мод для первой **Slime Rancher** в Steam под Windows. Играйте с друзьями на общем ранчо через Steam.
 
-**[Скачать 0.9.6 для Windows](https://github.com/Crunchik/SlimeRancherMultiplayer/releases/download/v0.9.6/SlimeRancherMultiplayer-0.9.6.exe)** · [Изменения и SHA-256](https://github.com/Crunchik/SlimeRancherMultiplayer/releases/tag/v0.9.6) · [Все версии](https://github.com/Crunchik/SlimeRancherMultiplayer/releases)
+**[Скачать 0.9.7 для Windows](https://github.com/Crunchik/SlimeRancherMultiplayer/releases/download/v0.9.7/SlimeRancherMultiplayer-0.9.7.exe)** · [Изменения и SHA-256](https://github.com/Crunchik/SlimeRancherMultiplayer/releases/tag/v0.9.7) · [Все версии](https://github.com/Crunchik/SlimeRancherMultiplayer/releases)
 
-Для совместной игры обоим нужен EXE версии 0.9.6 и одинаковый набор модов. Статистика соединения доступна в **F8 → Настройки → Показать статистику**.
+Для совместной игры обоим нужен EXE версии 0.9.7 и одинаковый набор модов. Статистика соединения доступна в **F8 → Настройки → Показать статистику**.
 
 ![Главное окно лаунчера Slime Rancher Multiplayer](Documentation/images/launcher.png)
 
@@ -16,9 +16,7 @@
 
 ## Обновления и сохранения
 
-Готовые сборки находятся в [GitHub Releases](https://github.com/Crunchik/SlimeRancherMultiplayer/releases). В приватном репозитории скачивание доступно приглашённым участникам.
-
-Лаунчер проверяет обновления при запуске, когда на компьютере уже есть доступ через GitHub CLI или Git Credential Manager. Если вышла новая версия, на главном экране появится кнопка **Обновить**. Для скачивания через обычный вход в браузере откройте страницу релиза.
+Лаунчер проверяет обновления при запуске. Когда выйдет новая версия, кнопка **Обновить** скачает и запустит её. Для перехода с 0.9.6 скачайте новый EXE со страницы релиза. [GitHub Releases](https://github.com/Crunchik/SlimeRancherMultiplayer/releases)
 
 Профиль мультиплеера хранится отдельно от одиночных сохранений. Резервную копию можно создать на вкладке **Сохранения**. Храните файлы `.sav` и `.mod` вместе.
 

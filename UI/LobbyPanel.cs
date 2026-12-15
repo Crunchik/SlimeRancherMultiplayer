@@ -52,6 +52,7 @@ namespace SlimeRancherMultiplayer
         };
         private bool worldSmoke;
         private bool resumeSmoke, stressTest;
+        private bool cropTestStarted, cropTestPassed;
         private bool worldSmokeStarted;
         private bool transportTestPassed;
         private string previewPath;
@@ -74,7 +75,7 @@ namespace SlimeRancherMultiplayer
             string[] args = Environment.GetCommandLineArgs();
             int pack = Array.IndexOf(args, "-srmp-pack");
             if (pack >= 0 && pack + 1 < args.Length && System.Text.RegularExpressions.Regex.IsMatch(args[pack+1], "^[A-F0-9]{16}$"))
-                LobbyProtocol.Marker = "srmp/13-" + args[pack+1];
+                LobbyProtocol.Marker = "srmp/14-" + args[pack+1];
             russified = PlayerPrefs.GetInt("SRMP.ru", Application.systemLanguage == SystemLanguage.Russian ? 1 : 0) != 0;
             reduceMotion = PlayerPrefs.GetInt("SRMP.reduceMotion", 0) != 0;
             diagnostics=PlayerPrefs.GetInt("SRMP.stats",0)!=0;
@@ -368,6 +369,11 @@ namespace SlimeRancherMultiplayer
 #if SRMP_PAIR_TEST
             if (PairProbe(scene)) return;
 #endif
+            if (localPreview && !resumeSmoke && !cropTestPassed)
+            {
+                if (!cropTestStarted) { cropTestStarted = true; StartCoroutine(ProbeGuestHarvest(scene)); }
+                return;
+            }
             if (modelPreview != null)
             {
                 if (modelFrame == 0)
@@ -699,10 +705,72 @@ namespace SlimeRancherMultiplayer
             Debug.Log("[SRMP SMOKE] burst, wrapped clock, yaw, packet loss and teleport passed");
         }
 
+        private System.Collections.IEnumerator ProbeGuestHarvest(SceneContext scene)
+        {
+            var carrot = Identifiable.Id.CARROT_VEGGIE;
+            var origin = scene.Player.transform.position + Vector3.up * 9f;
+            var support = new GameObject("SRMP crop fixture");
+            support.transform.position = origin;
+            support.AddComponent<Rigidbody>().isKinematic = true;
+            var joint = support.AddComponent<FixedJoint>();
+            var food = SRBehaviour.InstantiateActor(GameContext.Instance.LookupDirector.GetPrefab(carrot),
+                scene.RegionRegistry.GetCurrentRegionSetId(), origin, Quaternion.identity);
+            yield return null;
+            var crop = food.GetComponent<ResourceCycle>();
+            var body = food.GetComponent<Rigidbody>();
+            long id = Identifiable.GetActorId(food);
+            crop.Attach(joint, null, null);
+            var mirrors = new EntityMirrors();
+            var bag = new GuestBag();
+            if (mirrors.Pull(scene,id,origin,bag)) { EndSmoke(false,"unripe crop was accepted"); yield break; }
+            crop.ImmediatelyRipen(1f);
+            float timeout = Time.realtimeSinceStartup + 6f;
+            while (body.isKinematic && Time.realtimeSinceStartup < timeout && food != null)
+            {
+                mirrors.Pull(scene,id,food.transform.position - Vector3.up*.1f,bag);
+                yield return null;
+            }
+            if (food==null || body.isKinematic || !mirrors.Pull(scene,id,food.transform.position - Vector3.up*.1f,bag))
+            {
+                EndSmoke(false,"ripe crop did not detach or enter guest inventory");
+                yield break;
+            }
+            var update = bag.State(1,carrot);
+            update.Actor=id;
+            var tutorial=scene.TutorialDirector;
+            var tracker=HarmonyLib.AccessTools.Field(typeof(TutorialDirector),"currTracker");
+            var trackers=(System.Collections.IDictionary)HarmonyLib.AccessTools.Field(typeof(TutorialDirector),"trackers").GetValue(tutorial);
+            var vacTracker=trackers[TutorialDirector.Id.VACCING];
+            var endTime=HarmonyLib.AccessTools.Field(vacTracker.GetType(),"endTime");
+            var previous=tracker.GetValue(tutorial);
+            object previousTime=endTime.GetValue(vacTracker);
+            tracker.SetValue(tutorial,vacTracker);
+            endTime.SetValue(vacTracker,float.PositiveInfinity);
+            bool added=GuestBag.Apply(scene.PlayerState.Ammo,update);
+            RanchSession.ApplyGuestCapture(mirrors,scene,update);
+            bool finished=!float.IsPositiveInfinity((float)endTime.GetValue(vacTracker));
+            endTime.SetValue(vacTracker,previousTime);
+            tracker.SetValue(tutorial,previous);
+            if (added) scene.PlayerState.Ammo.Decrement(carrot,1);
+            Destroy(support);
+            if (!added || !finished) { EndSmoke(false,"guest inventory or vacuum tutorial failed"); yield break; }
+            Debug.Log("[SRMP SMOKE] ripe attached carrot detached; guest inventory and tutorial countdown confirmed");
+            cropTestPassed=true;
+        }
+
         private void TestFeeding(SceneContext scene)
         {
             var carrot=Identifiable.Id.CARROT_VEGGIE;
             var plort=Identifiable.Id.PINK_PLORT;
+            var replicaPosition=scene.Player.transform.position+Vector3.up*2;
+            var ghost=new EntityMirrors { TestHostScene=true };
+            var ghostState=new EntityState{Id=50000,Species=(short)Identifiable.Id.PINK_SLIME,ContactDamage=12,
+                X=replicaPosition.x,Y=replicaPosition.y,Z=replicaPosition.z};
+            ghost.Receive(new EntityFrame{Session=1,Sequence=1,Parts=1,Records=new[]{ghostState}},scene);
+            bool damaged=ghost.ProbeSlimeContact(ghostState.Id,scene);
+            ghost.Clear();
+            if(!damaged)throw new Exception("slime cue or replica contact damage failed");
+            Debug.Log("[SRMP SMOKE] slime replica resolved native sounds and applied contact damage");
             var eat=testSlime.GetComponent<SlimeEat>();
             var meals=eat.GetEatMapById(carrot);
             if(meals==null || meals.Count==0)throw new Exception("missing pink slime diet");
@@ -757,10 +825,10 @@ namespace SlimeRancherMultiplayer
             Debug.Log("[SRMP SMOKE] Actor present=" + found + " out of range denied=" + rejectsTooFar + " pull applied=" + pulled);
             var bag = new GuestBag();
             var ammo = scene.PlayerState.Ammo;
-            bool caught = EntityMirrors.Pull(scene,actor,position+Vector3.up*(1f-1.1f),bag);
+            bool caught = mirrors.Pull(scene,actor,position+Vector3.up*(1f-1.1f),bag);
             if (!caught) return false;
             var otherBag=new GuestBag();
-            if(EntityMirrors.Pull(scene,actor,position+Vector3.up*(1f-1.1f),otherBag) || otherBag.Changed!=Identifiable.Id.NONE)
+            if(mirrors.Pull(scene,actor,position+Vector3.up*(1f-1.1f),otherBag) || otherBag.Changed!=Identifiable.Id.NONE)
                 throw new Exception("two inventories claimed one hen");
             Debug.Log("[SRMP SMOKE] simultaneous capture rejected for second bag");
             WorldFrame update;

@@ -209,6 +209,7 @@ namespace SlimeRancherMultiplayer
             }
             lastRegion=region;
             TickTeam(scene,now,host);
+            if (host) entities.ExpireHarvests(now);
             if(host && unsentBags.Count!=0 && now>=retryBagsAt)
             {
                 retryBagsAt=now+.8f;
@@ -483,7 +484,10 @@ namespace SlimeRancherMultiplayer
                         if (link.IsSynchronized) Resync();
                         Status = "Tank unavailable / Нет места в вакпаке";
                     }
-                    else if (frame.Actor != 0) entities.Collect(frame.Actor,scene);
+                    else if (frame.Actor != 0)
+                    {
+                        ApplyGuestCapture(entities, scene, frame);
+                    }
                 }
                 return;
             }
@@ -503,7 +507,7 @@ namespace SlimeRancherMultiplayer
                 if (!bags.TryGetValue(sender, out bag)) return;
                 bag.Changed = Identifiable.Id.NONE;
                 bool acted = frame.Kind == WorldMessage.Pull
-                    ? EntityMirrors.Pull(scene, frame.Actor, requester.Position, bag)
+                    ? entities.Pull(scene, frame.Actor, requester.Position, bag)
                     : bag.Release(scene, requester.Position, frame);
                 if (bag.Changed != Identifiable.Id.NONE)
                 {
@@ -533,6 +537,12 @@ namespace SlimeRancherMultiplayer
             else if (!WorldFrame.IsNewer(frame.Sequence, avatar.Sequence)) return;
             avatar.Apply(frame, now);
             if (host) transport.SendWorld(frame);
+        }
+
+        internal static void ApplyGuestCapture(EntityMirrors mirrors, SceneContext scene, WorldFrame update)
+        {
+            mirrors.Collect(update.Actor, scene);
+            scene.TutorialDirector.OnVac((Identifiable.Id)update.Species);
         }
 
         private void ReceiveEntities(EntityFrame snapshot)
