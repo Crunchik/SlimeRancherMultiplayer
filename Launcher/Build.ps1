@@ -1,6 +1,6 @@
 param(
     [string]$ModPath = (Join-Path $PSScriptRoot '../dist/SlimeRancherMultiplayer'),
-    [string]$OutputPath = (Join-Path $PSScriptRoot '../../SlimeRancherMultiplayer-0.9.7.exe')
+    [string]$OutputPath = (Join-Path $PSScriptRoot '../../SlimeRancherMultiplayer-0.9.9.exe')
 )
 
 $ErrorActionPreference = 'Stop'
@@ -11,11 +11,15 @@ $output = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPat
 $references = @('System.Windows.Forms.dll', 'System.Drawing.dll', 'System.IO.Compression.dll', 'System.IO.Compression.FileSystem.dll')
 $flags = @('/nologo', '/target:winexe', '/platform:x64', '/optimize+', '/warnaserror+', "/out:$output")
 $flags += @($references | ForEach-Object { "/reference:$_" })
-$flags += "/resource:$(Join-Path $PSScriptRoot '../UI/Meadow.png'),Meadow.png"
+$decoder = Join-Path $PSScriptRoot 'Decoder'
+$reader = Join-Path ([IO.Path]::GetTempPath()) ("srmp-" + [guid]::NewGuid() + ".dll")
+& g++ -O2 -static -s -shared -fno-strict-aliasing "$decoder/read.cpp" "$decoder/bc3.cpp" "$decoder/unitycrunch.cpp" -o $reader
+if ($LASTEXITCODE) { throw "Icon reader compilation failed." }
+$flags += "/resource:$reader,reader", "/resource:$decoder/LICENSE,decoder-license"
 $flags += "/win32icon:$(Join-Path $PSScriptRoot '../UI/sunset.ico')"
 $flags += @("/resource:$(Join-Path $mod 'SlimeRancherMultiplayer.dll'),srmp.dll",
     "/resource:$(Join-Path $mod 'modinfo.json'),modinfo.json")
-& $compiler @flags @source
+try { & $compiler @flags @source } finally { Remove-Item -LiteralPath $reader }
 if ($LASTEXITCODE -ne 0) { throw "Launcher compilation failed ($LASTEXITCODE)." }
 $version = (Get-Content -LiteralPath (Join-Path $mod 'modinfo.json') -Raw | ConvertFrom-Json).version
 $hash = (Get-FileHash -LiteralPath $output -Algorithm SHA256).Hash

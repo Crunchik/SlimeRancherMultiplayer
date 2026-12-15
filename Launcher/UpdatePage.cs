@@ -18,22 +18,20 @@ internal static partial class Launcher
         private void Updates()
         {
             Heading("Обновления");
-            LabelAt(content,"Установлена версия "+CloudUpdate.Current,27,64,670,34,17,false,Secondary);
-            Line(content,24,112,708,1);
-            string title=available!=null?"Доступна версия "+available.Version :
-                checking?"Проверяем обновления":accessUnavailable?"GitHub не ответил на запрос":"Обновления лаунчера";
-            LabelAt(content,title,27,130,674,48,25,true,Ink);
-            var detail=LabelAt(content,cloudStatus ?? "Лаунчер проверяет обновления при запуске.",
-                27,180,672,66,16,false,Secondary);
+            var card=Card(content,14,76,528,174);
+            LabelAt(card,"Установлена версия "+CloudUpdate.Current,18,11,490,37,20,true,Ink);
+            string description=cloudStatus ?? "Лаунчер проверяет обновления при запуске.";
+            if (available!=null) description="Доступна версия "+available.Version+". "+description;
+            var detail=LabelAt(card,description,18,58,490,99,18,false,Secondary);
             detail.AutoEllipsis=false;
             detail.TextAlign=ContentAlignment.TopLeft;
-            if(available!=null)
-                Add(content,"Установить и открыть",24,268,248,48,InstallCloud,true).Enabled=!checking;
-            else if(accessUnavailable)
-                Add(content,"Релизы на GitHub",24,268,220,48,OpenDownloads,true);
-            Add(content,"Проверить обновления",available!=null?284:accessUnavailable?260:24,268,230,48,
-                ()=>CheckCloud(false),available==null && !accessUnavailable).Enabled=!checking;
 
+            if(available!=null)
+                Add(content,"Установить и открыть",14,359,528,58,InstallCloud,true).Enabled=!checking;
+            else if(accessUnavailable)
+                Add(content,"Релизы на GitHub",14,359,528,58,OpenDownloads,true);
+            Add(content,"Проверить обновления",14,available!=null || accessUnavailable?424:359,528,52,
+                ()=>CheckCloud(false),available==null && !accessUnavailable).Enabled=!checking;
         }
 
         private static void OpenDownloads(){Process.Start(CloudUpdate.Repository+"/releases/latest");}

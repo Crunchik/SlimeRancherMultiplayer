@@ -12,15 +12,15 @@ internal static partial class Launcher
 {
     internal sealed partial class Dashboard : Form
     {
-        static readonly Color Paper=Color.FromArgb(183,231,236), Ink=Color.FromArgb(34,54,67),
-            Secondary=Color.FromArgb(52,86,102), Pine=Color.FromArgb(200,45,103), Sand=Color.FromArgb(214,243,239),
-            Rule=Color.FromArgb(130,202,214), White=Color.FromArgb(244,253,248), Ocean=Color.FromArgb(235,240,145);
+        static readonly Color Paper=Color.FromArgb(179,228,234), Ink=Color.FromArgb(44,55,66),
+            Secondary=Color.FromArgb(52,85,98), Pine=Color.FromArgb(224,74,130), Sand=Color.FromArgb(211,240,236),
+            Rule=Color.FromArgb(140,207,218), White=Color.FromArgb(232,249,245), Ocean=Color.FromArgb(239,244,154);
         static readonly Color Rim=Color.FromArgb(52,179,213), DeepRim=Color.FromArgb(22,139,172);
         readonly Library library;
         readonly Meadow body=new Meadow();
         readonly Panel content=new Panel { BackColor=Paper };
         readonly Button[] navigation=new Button[5];
-        readonly Button play;
+        readonly Button withMods, withoutMods, play, help, close, minimize;
         readonly Button quickUpdate;
         readonly Label status;
         bool busy, installedOnly;
@@ -30,9 +30,10 @@ internal static partial class Launcher
             library=new Library(cache);
             cloud=new CloudUpdate(cache);
             AutoScaleMode=AutoScaleMode.None;
-            ClientSize=new Size(1060,610);
+            ClientSize=new Size(928,696);
             Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath);
-            FormBorderStyle=FormBorderStyle.FixedSingle;
+            FormBorderStyle=FormBorderStyle.None;
+            KeyPreview=true;
             MaximizeBox=false;
             StartPosition=FormStartPosition.CenterScreen;
             Text="Slime Rancher Multiplayer "+CloudUpdate.Current;
@@ -40,18 +41,32 @@ internal static partial class Launcher
             DoubleBuffered=true;
             body.Size=ClientSize;
             Controls.Add(body);
+            body.MouseDown+=(s,e)=>{if(e.Button==MouseButtons.Left && e.Y<77) DragWindow();};
+            KeyDown+=(s,e)=>{if(e.KeyCode==Keys.Escape && !busy){e.Handled=true;Close();}};
+            close=Add(body,"×",865,0,62,62,Close,true);
+            minimize=Add(body,"−",803,0,61,61,()=>WindowState=FormWindowState.Minimized,false);
+            close.AccessibleName="Закрыть лаунчер";
+            minimize.AccessibleName="Свернуть лаунчер";
+            ((Key)close).Chrome=true;
+            close.ForeColor=Ink;
+            close.Font=new Font("Segoe UI Semibold",29,GraphicsUnit.Pixel);
+            ((Key)minimize).Chrome=true;
             play=Add(body,"Играть",0,0,290,66,()=>Work(()=>Run(library.Cache,"launch",Report),"Игра запущена",true),true);
+            help=Add(body,"Как играть вдвоём",374,582,500,66,ShowPlayHelp,false);
+            withMods=Add(body,"Включить",374,300,246,64,()=>SetMods(true));
+            withoutMods=Add(body,"Отключить",628,300,246,64,()=>SetMods(false));
             string[] pages={"Ранчо","Моды","Настройки","Сохранения","Обновления"};
             for(int i=0;i<pages.Length;i++)
             {
                 int target=i;
                 navigation[i]=Add(body,pages[i],0,0,228,48,()=>Render(target),false,true);
             }
-            content.SetBounds(276,92,752,442);
+            content.SetBounds(347,104,550,483);
             body.Controls.Add(content);
-            status=LabelAt(body,"",298,555,608,37,15,false,Secondary);
-            status.BackColor=Sand;
-            quickUpdate=Add(body,"Обновить",790,551,168,44,InstallCloud,true);
+            status=LabelAt(body,"",363,594,526,38,15,false,Secondary);
+            status.BackColor=Paper;
+            status.Font=new Font("Segoe UI Semibold",18,GraphicsUnit.Pixel);
+            quickUpdate=Add(body,"Обновить",704,591,185,44,InstallCloud,true);
             quickUpdate.Visible=false;
             FormClosing+=(s,e)=>e.Cancel=busy && e.CloseReason==CloseReason.UserClosing;
             FormClosed+=(s,e)=>{if(Icon!=null)Icon.Dispose();};
@@ -68,13 +83,33 @@ internal static partial class Launcher
         void StepPage()
         {
             double remaining=CanAnimate?Math.Max(0,1-transitionClock.Elapsed.TotalMilliseconds/175):0;
-            content.Top=92+(int)Math.Round(11*remaining*remaining*remaining);
+            content.Top=104+(int)Math.Round(11*remaining*remaining*remaining);
             if(remaining==0){transition.Stop();transitionClock.Reset();}
         }
         void UpdateMotion()
         {
             if(!CanAnimate)StepPage();
             if(library!=null)body.Animate(!library.Still && Visible && WindowState!=FormWindowState.Minimized);
+        }
+
+        [DllImport("user32.dll")]
+        static extern bool ReleaseCapture();
+        [DllImport("user32.dll")]
+        static extern IntPtr SendMessage(IntPtr window,int message,IntPtr wParam,IntPtr lParam);
+
+        void DragWindow()
+        {
+            ReleaseCapture();
+            SendMessage(Handle,0xA1,new IntPtr(2),IntPtr.Zero);
+        }
+
+        void ShowPlayHelp()
+        {
+            ShowNotice(this,"Как играть вдвоём",
+                "1. Запустите Steam и игру из лаунчера на обоих ПК.\r\n" +
+                "2. Хост открывает F8, создаёт лобби и загружает ранчо.\r\n" +
+                "3. Гость принимает приглашение и выбирает «Войти на ранчо» в F8.",
+                false);
         }
 
         [DllImport("dwmapi.dll")]
@@ -93,12 +128,18 @@ internal static partial class Launcher
         {
             base.OnHandleCreated(e);
             SetWindowCorners(this);
+            using (var shape=Round(ClientSize.Width,ClientSize.Height,25))
+            {
+                var old=Region;
+                Region=new Region(shape);
+                if(old!=null)old.Dispose();
+            }
         }
 
         static Label LabelAt(Control c,string text,int x,int y,int w,int h,int size,bool semibold,Color color)
         {
             var label = new Label {Text=text,ForeColor=color,BackColor=Color.Transparent,
-                Font=new Font(semibold?"Segoe UI Semibold":"Segoe UI",size,GraphicsUnit.Pixel),
+                Font=new Font("Segoe UI",size,semibold?FontStyle.Bold:FontStyle.Regular,GraphicsUnit.Pixel),
                 AutoEllipsis=true,TextAlign=ContentAlignment.MiddleLeft,UseMnemonic=false};
             label.SetBounds(x,y,w,h);
             c.Controls.Add(label);
@@ -108,6 +149,7 @@ internal static partial class Launcher
         sealed class Key : Button
         {
             internal Color Normal, Over, Down;
+            internal bool Chrome;
             internal Key()
             {
                 timer.Tick+=StepHover;
@@ -157,33 +199,45 @@ internal static partial class Launcher
                 else g.Clear(Parent==null?Paper:Parent.BackColor);
                 g.SmoothingMode=SmoothingMode.AntiAlias;
                 bool down=pressed && hover;
-                bool start=Text=="Играть";
-                bool nav=scene!=null && !start && Text!="Обновить";
-                Color ink=Enabled?ForeColor:Secondary;
+
+                bool nav=scene!=null && !Chrome && IsSection(Text);
+                Color ink=Enabled?ForeColor:Color.FromArgb(86,114,126);
 
                 Color baseColor=Normal;
-                Color face=!Enabled?Sand:down?Down:Color.FromArgb(
+                Color face=!Enabled?Color.FromArgb(201,222,224):down?Down:Color.FromArgb(
                     (int)(baseColor.R+(Over.R-baseColor.R)*amount),
                     (int)(baseColor.G+(Over.G-baseColor.G)*amount),
                     (int)(baseColor.B+(Over.B-baseColor.B)*amount));
                 using(var fill=new SolidBrush(face))
-                using(var shape=Round(Width-5,Height-5,Math.Min(20,(Height-5)/2)))
+                using(var shape=Round(Width-5,Height-5,Chrome?(Height-5)/2:Math.Min(21,(Height-5)/2)))
                 {
                     g.TranslateTransform(2,2);
+                    if(!Chrome && !nav && Normal==Pine && !down)
+                    {
+                        using(var shadow=new SolidBrush(Color.FromArgb(192,60,106)))g.FillPath(shadow,shape);
+                        g.ScaleTransform(1f,1f-5f/(Height-5));
+                    }
                     g.FillPath(fill,shape);
+                    if(!Chrome && !nav && Normal==White)
+                        using(var border=new Pen(Rule,1.6f))g.DrawPath(border,shape);
                     if(Focused && ShowFocusCues)
                         using(var pen=new Pen(Ink,2))g.DrawPath(pen,shape);
                     g.ResetTransform();
                 }
 
                 var rect=new Rectangle(0,down?1:0,Width,Height);
-                if(scene!=null && Text!="Обновить")
+                if(nav)
                 {
-                    Symbol(g,Text,start?Width/2-48:22,rect.Height/2,ink);
-                    rect.X+=start?14:38;
+                    GameIcon(g,Text=="Ранчо"?1:Text=="Моды"?2:Text=="Настройки"?3:Text=="Сохранения"?4:5,43,Height/2,61);
+                    int inset=GameIcons.Get(1)==null?22:79; rect.X+=inset; rect.Width-=inset;
                 }
                 TextRenderer.DrawText(g,Text,Font,rect,ink,(nav?TextFormatFlags.Left:TextFormatFlags.HorizontalCenter)|TextFormatFlags.VerticalCenter|TextFormatFlags.NoPrefix);
             }
+        }
+
+        static bool IsSection(string text)
+        {
+            return text=="Ранчо" || text=="Моды" || text=="Настройки" || text=="Сохранения" || text=="Обновления";
         }
 
         Button Add(Control c,string title,int x,int y,int w,int h,Action action,bool primary=false,bool bare=false)
@@ -195,9 +249,9 @@ internal static partial class Launcher
 
         static Button MakeButton(Control c,string title,int x,int y,int w,int h,bool primary,bool bare)
         {
-            var button=new Key{Text=title,Normal=primary?Pine:bare?White:Sand,ForeColor=primary?White:Ink,
+            var button=new Key{Text=title,Normal=primary?Pine:bare?Sand:White,ForeColor=primary?White:Ink,
                 Over=primary?Color.FromArgb(229,68,124):Rule,Down=primary?Color.FromArgb(169,40,90):Rule,
-                Font=new Font("Segoe UI Semibold",h>50?21:bare?17:16,GraphicsUnit.Pixel),Cursor=Cursors.Hand};
+                Font=new Font("Segoe UI",h>50?21:bare?21:16,FontStyle.Bold,GraphicsUnit.Pixel),Cursor=Cursors.Hand};
             button.SetBounds(x,y,w,h);
             c.Controls.Add(button);
             return button;
@@ -212,31 +266,30 @@ internal static partial class Launcher
             using (var dialog = new Form())
             {
                 dialog.Text = title;
-                dialog.HandleCreated += (s,e) => SetWindowCorners(dialog);
-                dialog.FormBorderStyle = FormBorderStyle.FixedDialog;
-                dialog.MaximizeBox = false;
-                dialog.MinimizeBox = false;
+                dialog.FormBorderStyle = FormBorderStyle.None;
                 dialog.ShowInTaskbar = false;
                 dialog.StartPosition = owner==null ? FormStartPosition.CenterScreen : FormStartPosition.CenterParent;
-                dialog.BackColor = Paper;
-                dialog.ClientSize = new Size(494,267);
-                LabelAt(dialog,title,24,16,446,42,25,true,Ink);
-                Line(dialog,24,66,446,1);
+                dialog.BackColor = Rim;
+                dialog.ClientSize = new Size(548,296);
+                using(var shape=Round(dialog.ClientSize.Width,dialog.ClientSize.Height,21))
+                    dialog.Region=new Region(shape);
+                LabelAt(dialog,title,24,13,500,43,25,true,Ink);
+                var sheet=Card(dialog,14,64,520,215);
                 var detail = new TextBox { Multiline=true,ReadOnly=true,BorderStyle=BorderStyle.None,
-                    BackColor=Paper,ForeColor=Ink,WordWrap=true,ScrollBars=ScrollBars.Vertical,
-                    Font=new Font("Segoe UI",16,GraphicsUnit.Pixel),Text=message,TabStop=false };
-                detail.SetBounds(25,82,445,110);
-                dialog.Controls.Add(detail);
-                var dismiss = MakeButton(dialog,confirm?"Отмена":"Закрыть",24,209,211,37,false,false);
-                dismiss.DialogResult = DialogResult.Cancel;
-                dialog.CancelButton = dismiss;
-                dialog.ActiveControl = dismiss;
-                if (confirm)
+                    BackColor=White,ForeColor=Ink,WordWrap=true,ScrollBars=ScrollBars.Vertical,
+                    Font=new Font("Segoe UI",17,GraphicsUnit.Pixel),Text=message,TabStop=false };
+                detail.SetBounds(18,16,484,128);
+                sheet.Controls.Add(detail);
+                var dismiss=MakeButton(sheet,confirm?"Отмена":"Закрыть",18,152,confirm?232:484,48,!confirm,false);
+                dismiss.DialogResult = confirm?DialogResult.Cancel:DialogResult.OK;
+                dialog.CancelButton=dismiss;
+                dialog.ActiveControl=dismiss;
+                if(confirm)
                 {
-                    var proceed = MakeButton(dialog,"Импортировать",259,209,211,37,true,false);
-                    proceed.DialogResult = DialogResult.OK;
+                    var proceed=MakeButton(sheet,"Импортировать",269,152,233,48,true,false);
+                    proceed.DialogResult=DialogResult.OK;
                 }
-                else dialog.AcceptButton = dismiss;
+                else dialog.AcceptButton=dismiss;
                 return (owner==null ? dialog.ShowDialog() : dialog.ShowDialog(owner)) == DialogResult.OK;
             }
         }
@@ -277,11 +330,13 @@ internal static partial class Launcher
             }
         }
 
-        static void Line(Control parent,int x,int y,int w,int h)
+        void SetMods(bool enabled)
         {
-            var line=new Panel {BackColor=Rule,TabStop=false};
-            line.SetBounds(x,y,w,h);
-            parent.Controls.Add(line);
+            bool old=library.Safe;
+            library.Safe=!enabled;
+            try {library.Save();}
+            catch {library.Safe=old;throw;}
+            Render(0);
         }
 
         void Render(int section)
@@ -292,11 +347,22 @@ internal static partial class Launcher
             page=section;
             bool home=page==0;
             content.Visible=!home;
-            play.SetBounds(home?320:859,home?448:22,home?662:154,home?58:42);
+            play.Visible=home;
+            play.SetBounds(374,507,500,67);
+            help.Visible=withMods.Visible=withoutMods.Visible=home;
+            ((Key)withMods).Normal=library.Safe?White:Ocean;
+            ((Key)withoutMods).Normal=library.Safe?Ocean:White;
+            withMods.Invalidate();withoutMods.Invalidate();
+            status.Left=home?375:363;
+            status.Height=home?65:44;
+            status.Top=home?379:604;
+            quickUpdate.Top=home?449:602;
+            status.BringToFront();
+            quickUpdate.BringToFront();
             for (int i=0;i<navigation.Length;i++)
             {
                 var tab=(Key)navigation[i];
-                tab.SetBounds(33,104+i*60,207,54);
+                tab.SetBounds(30,161+i*71,286,71);
                 bool selected=i==section;
                 tab.Normal=selected?Ocean:Sand;
                 tab.Over=selected?Ocean:White;
@@ -311,7 +377,7 @@ internal static partial class Launcher
                 int count=library.Files.Count(Library.Enabled);
                 var last=library.LastWorldSave();
                 status.Text=(last.HasValue?"Ранчо сохранено   "+last.Value.ToString("dd.MM.yyyy   HH:mm"):"Сетевых сохранений пока нет")+
-                    (library.Safe?"       Без дополнительных модов":"       Включено модов   "+count);
+                    Environment.NewLine+(library.Safe?"Только мультиплеер":"Включено модов   "+count);
             }
             else if(page==1) Mods();
             else if(page==2) Settings();
@@ -319,7 +385,7 @@ internal static partial class Launcher
             else Updates();
             bool offer=available!=null && page!=4;
             quickUpdate.Visible=offer;
-            status.Width=offer?470:625;
+            status.Width=home?500:offer?324:526;
             if(offer)status.Text="Доступна версия "+available.Version;
             if(available!=null && page!=4)
             {
@@ -329,87 +395,91 @@ internal static partial class Launcher
             content.ResumeLayout();
             transition.Stop();
             if(animateChange){transitionClock.Restart();StepPage();transition.Start();}
-            else content.Top=92;
+            else content.Top=104;
             if(home)play.Select();else navigation[section].Select();
         }
 
         void Saves()
         {
             Heading("Сохранения");
-            Line(content,24,72,708,1);
-            LabelAt(content,"Сетевое ранчо",24,100,680,36,26,true,Ink);
-            DateTime? last = library.LastWorldSave();
-            string progress = last.HasValue
-                ? "Последнее сохранение   " + last.Value.ToString("dd.MM.yyyy  HH:mm")
-                : "Сетевых сохранений пока нет";
-            LabelAt(content,progress,24,140,688,32,17,false,Secondary);
-            Add(content,"Открыть папку",24,184,220,44,()=>Open(library.Profile));
-            Line(content,24,264,708,1);
-            LabelAt(content,"Резервные копии",24,288,680,36,24,true,Ink);
-            LabelAt(content,"Закройте игру перед созданием архива.",24,324,688,32,17,false,Secondary);
-            var backup=Add(content,"Создать копию",24,376,220,44,()=>Work(library.Backup,"Копия сохранена",false),true);
+            DateTime? last=library.LastWorldSave();
+            var ranch=Card(content,14,76,528,164);
+            LabelAt(ranch,"Сетевое ранчо",18,11,490,34,22,true,Ink);
+            LabelAt(ranch,last.HasValue
+                ?"Последнее сохранение   "+last.Value.ToString("dd.MM.yyyy  HH:mm")
+                :"Сетевых сохранений пока нет",18,49,492,35,17,false,Secondary);
+            Add(ranch,"Открыть папку",18,98,220,45,()=>Open(library.Profile));
+
+            var backups=Card(content,14,253,528,178);
+            LabelAt(backups,"Резервные копии",18,13,490,36,22,true,Ink);
+            LabelAt(backups,"Закройте игру перед созданием копии.",18,54,492,35,17,false,Secondary);
+            var backup=Add(backups,"Создать копию",18,109,230,46,()=>Work(library.Backup,"Копия сохранена",false),true);
             backup.Enabled=last.HasValue;
-            Add(content,"Открыть копии",256,376,220,44,()=>Open(library.Backups));
-            status.Text="Профиль мультиплеера хранится отдельно от одиночных сохранений.";
+            Add(backups,"Открыть копии",264,109,245,46,()=>Open(library.Backups));
         }
 
         void Heading(string title)
         {
-            LabelAt(content,title,24,4,448,52,32,true,Ink);
+            LabelAt(content,title,14,4,510,52,32,true,Ink);
         }
 
-        void ModCard(Control list,int x,int y,string title,string hint,string action,Action invoke)
+        static RoundedCard Card(Control parent,int x,int y,int width,int height)
         {
             var card=new RoundedCard();
-            card.SetBounds(x,y,333,132);
-            list.Controls.Add(card);
-            LabelAt(card,title,15,11,302,30,19,true,Ink);
-            LabelAt(card,hint,15,46,302,25,14,false,Secondary);
-            Add(card,action,15,79,302,41,invoke);
+            card.SetBounds(x,y,width,height);
+            parent.Controls.Add(card);
+            return card;
+        }
+
+        void ModCard(Control list,int y,string title,string hint,string action,Action invoke)
+        {
+            var card=Card(list,0,y,505,70);
+            LabelAt(card,title,16,6,327,26,17,true,Ink);
+            LabelAt(card,hint,16,31,327,28,14,false,Secondary);
+            Add(card,action,351,14,137,42,invoke,action=="Скачать");
         }
 
         void Mods()
         {
-            Heading("Библиотека модов");
-            Add(content,"Импорт DLL или ZIP",520,12,212,44,Import,false);
+            Heading("Моды");
+            Add(content,"Импорт DLL или ZIP",333,9,209,46,Import,false);
             var list=new Panel{AutoScroll=true,BackColor=Paper};
             Add(content,installedOnly?"Показать весь каталог":"Только установленные",
-                24,68,248,40,()=>{installedOnly=!installedOnly;Render(1);});
-            list.SetBounds(24,124,708,332);
+                14,67,252,42,()=>{installedOnly=!installedOnly;Render(1);});
+            list.SetBounds(14,122,528,347);
             content.Controls.Add(list);
-            int i=0;
+            int y=0;
             foreach(var mod in Catalog)
             {
                 string path=Path.Combine(library.Shelf,mod.Name+".dll");
                 bool installed=File.Exists(path);
                 if (installedOnly && !installed) continue;
-                ModCard(list,(i%2)*353,(i/2)*136,mod.Name,mod.About,
+                ModCard(list,y,mod.Name,mod.About,
                     !installed?"Скачать":Library.Enabled(path)?"Отключить":"Включить",
                     ()=>{if(installed){Library.Toggle(path);Render(1);}else Work(()=>library.Download(mod),mod.Name+" установлен и включён",false);});
-                i++;
+                y+=76;
             }
             foreach(string path in library.Files)
             {
                 string name=Path.GetFileNameWithoutExtension(path);
                 if(Catalog.Any(m=>m.Name.Equals(name,StringComparison.OrdinalIgnoreCase)))continue;
                 bool active=Library.Enabled(path);
-                ModCard(list,(i%2)*353,(i/2)*136,name,active?"Установлен и включён":"Отключён",active?"Отключить":"Включить",
+                ModCard(list,y,name,active?"Установлен и включён":"Отключён",active?"Отключить":"Включить",
                     ()=>{Library.Toggle(path);Render(1);});
-                i++;
+                y+=76;
             }
             if (installedOnly)
             {
-                if (i==0)
-                    LabelAt(list,"Дополнительные моды ещё не установлены.",1,5,670,45,17,false,Secondary);
+                if (y==0)
+                    LabelAt(list,"Дополнительные моды ещё не установлены.",1,5,505,44,17,false,Secondary);
             }
             else
             {
-                int y=((i+1)/2)*136;
-                LabelAt(list,"На Nexus Mods",0,y,650,35,20,true,Ink);
-                ModCard(list,0,y+42,"Extra Vac Slots","Больше ячеек инвентаря","На Nexus ↗",()=>Process.Start("https://www.nexusmods.com/slimerancher/mods/219"));
-                ModCard(list,353,y+42,"More Vaccables","Больше предметов для вакпака","На Nexus ↗",()=>Process.Start("https://www.nexusmods.com/slimerancher/mods/4"));
+                LabelAt(list,"На Nexus Mods",4,y,488,35,18,true,Ink);
+                ModCard(list,y+36,"Extra Vac Slots","Больше ячеек инвентаря","На Nexus ↗",()=>Process.Start("https://www.nexusmods.com/slimerancher/mods/219"));
+                ModCard(list,y+112,"More Vaccables","Больше предметов для вакпака","На Nexus ↗",()=>Process.Start("https://www.nexusmods.com/slimerancher/mods/4"));
             }
-            status.Text=library.Safe?"Включён запуск без дополнительных модов.":"Для совместной игры включите одинаковые моды у обоих игроков.";
+            status.Text=library.Safe?"Запуск без дополнительных модов.":"Для игры вдвоём включите одинаковые моды.";
         }
 
         void Import()
@@ -437,10 +507,12 @@ internal static partial class Launcher
                 var g=e.Graphics;
                 g.Clear(Paper);
                 g.SmoothingMode=SmoothingMode.AntiAlias;
-                TextRenderer.DrawText(g,Text,Font,new Rectangle(0,6,600,30),Ink,TextFormatFlags.Left|TextFormatFlags.VerticalCenter);
+                using(var shape=Round(Width-1,Height-1,15))
+                using(var fill=new SolidBrush(White))g.FillPath(fill,shape);
+                TextRenderer.DrawText(g,Text,Font,new Rectangle(15,6,Width-90,30),Ink,TextFormatFlags.Left|TextFormatFlags.VerticalCenter|TextFormatFlags.EndEllipsis);
                 using(var hint=new Font("Segoe UI",15,GraphicsUnit.Pixel))
-                    TextRenderer.DrawText(g,Hint,hint,new Rectangle(0,37,600,26),Secondary,TextFormatFlags.Left|TextFormatFlags.VerticalCenter);
-                g.TranslateTransform(Width-57,21);
+                    TextRenderer.DrawText(g,Hint,hint,new Rectangle(15,34,Width-90,26),Secondary,TextFormatFlags.Left|TextFormatFlags.VerticalCenter);
+                g.TranslateTransform(Width-68,20);
                 using(var path=Round(52,28,14))
                 using(var brush=new SolidBrush(Checked?Pine:Secondary))
                 {
@@ -454,7 +526,7 @@ internal static partial class Launcher
         void Option(string title,string hint,int y,bool initial,Action<bool> update)
         {
             var check=new Toggle{Text=title,Hint=hint,Checked=initial,ForeColor=Ink,Font=new Font("Segoe UI Semibold",18,GraphicsUnit.Pixel)};
-            check.SetBounds(24,y,708,68);
+            check.SetBounds(14,y,528,65);
             check.CheckedChanged+=delegate{try{update(check.Checked);library.Save();status.Text="Настройки сохранены";}catch(Exception e){Error(e);}};
             content.Controls.Add(check);
         }
@@ -464,10 +536,9 @@ internal static partial class Launcher
             Option("Оконный режим","Запросить разрешение 1280 × 720",68,library.Windowed,b=>library.Windowed=b);
             Option("Без дополнительных модов","Оставить включённым только мультиплеер",144,library.Safe,b=>library.Safe=b);
             Option("Закрывать лаунчер","После запуска игры",220,library.CloseOnPlay,b=>library.CloseOnPlay=b);
-            Option("Анимация интерфейса","Плавные переходы, подсветка кнопок и пыльца",296,!library.Still,b=>{ library.Still=!b; UpdateMotion(); });
-            for(int i=0;i<4;i++)Line(content,24,62+i*75,708,1);
-            Add(content,"Открыть резервные копии",24,392,344,44,()=>Open(library.Backups));
-            Add(content,"Открыть папку модов",388,392,344,44,()=>Open(library.Shelf));
+            Option("Анимация интерфейса","Переходы между разделами и анимация слайма",296,!library.Still,b=>{ library.Still=!b; UpdateMotion(); });
+            Add(content,"Открыть резервные копии",14,389,257,49,()=>Open(library.Backups));
+            Add(content,"Открыть папку модов",282,389,260,49,()=>Open(library.Shelf));
             status.Text="Настройки сохраняются автоматически.";
         }
 
