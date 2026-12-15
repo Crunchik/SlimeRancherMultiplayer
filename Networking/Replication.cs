@@ -72,9 +72,18 @@ namespace SlimeRancherMultiplayer
             return n;
         }
 
+        private static bool SameRig(byte[] a, byte[] b)
+        {
+            if (ReferenceEquals(a, b)) return true;
+            if (a == null || b == null || a.Length != b.Length) return false;
+            for (int i = 0; i < a.Length; i++)
+                if (a[i] != b[i]) return false;
+            return true;
+        }
+
         private static bool Similar(EntityState a, EntityState b)
         {
-            return a.Expression==b.Expression && a.ContactDamage==b.ContactDamage && a.PullBlocked==b.PullBlocked && Math.Abs(a.X-b.X)<.003f && Math.Abs(a.Y-b.Y)<.003f && Math.Abs(a.Z-b.Z)<.003f
+            return SameRig(a.RigPose, b.RigPose) && a.Expression==b.Expression && a.ContactDamage==b.ContactDamage && a.PullBlocked==b.PullBlocked && Math.Abs(a.X-b.X)<.003f && Math.Abs(a.Y-b.Y)<.003f && Math.Abs(a.Z-b.Z)<.003f
                 && Math.Abs(a.Yaw-b.Yaw)<.35f && Math.Abs(a.Pitch-b.Pitch)<.6f && Math.Abs(a.Roll-b.Roll)<.6f
                 && Math.Abs(a.VX-b.VX)<.1f && Math.Abs(a.VY-b.VY)<.1f && Math.Abs(a.VZ-b.VZ)<.1f;
         }

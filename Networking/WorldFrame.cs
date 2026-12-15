@@ -3,7 +3,7 @@ using System.IO;
 
 namespace SlimeRancherMultiplayer
 {
-    internal enum WorldMessage : byte { Offer = 2, Stop = 3, Pose = 4, Clock = 6, Pull = 7, Ready = 9, Baseline = 10, Inventory = 11, Release = 12, Currency = 14, Refresh = 15 }
+    internal enum WorldMessage : byte { Offer = 2, Stop = 3, Pose = 4, Clock = 6, Pull = 7, Ready = 9, Baseline = 10, Inventory = 11, Release = 12, Currency = 14, Refresh = 15, TutorialShot = 18, TutorialCorral = 19 }
 
     internal static class PoseFlags
     {
@@ -63,6 +63,7 @@ namespace SlimeRancherMultiplayer
                 if (frame.Kind == WorldMessage.Clock) writer.Write(frame.WorldTime);
                 if (frame.Kind == WorldMessage.Pull) writer.Write(frame.Actor);
                 if (frame.Kind == WorldMessage.Currency) writer.Write(frame.Currency);
+                if (frame.Kind == WorldMessage.TutorialShot) writer.Write(frame.Species);
                 if (frame.Kind == WorldMessage.Inventory || frame.Kind == WorldMessage.Release)
                 {
                     writer.Write(frame.Sequence);
@@ -82,11 +83,13 @@ namespace SlimeRancherMultiplayer
             if (kind != WorldMessage.Offer && kind != WorldMessage.Stop && kind != WorldMessage.Pose
                 && kind != WorldMessage.Clock && kind != WorldMessage.Pull && kind != WorldMessage.Ready
                 && kind != WorldMessage.Baseline && kind != WorldMessage.Inventory && kind != WorldMessage.Release
-                && kind != WorldMessage.Currency && kind != WorldMessage.Refresh) return false;
+                && kind != WorldMessage.Currency && kind != WorldMessage.Refresh
+                && kind != WorldMessage.TutorialShot && kind != WorldMessage.TutorialCorral) return false;
             int expected = kind == WorldMessage.Inventory ? 24
                 : kind == WorldMessage.Release ? 27
                 : kind == WorldMessage.Pose ? 57
                 : kind == WorldMessage.Currency ? 13
+                : kind == WorldMessage.TutorialShot ? 11
                 : (kind == WorldMessage.Clock || kind == WorldMessage.Pull) ? 17 : 9;
             if (bytes.Length != expected) return false;
             using (var buffer = new MemoryStream(bytes, false))
@@ -95,6 +98,11 @@ namespace SlimeRancherMultiplayer
                 frame.Kind = (WorldMessage)reader.ReadByte();
                 frame.Session = reader.ReadUInt64();
                 if (frame.Session == 0) return false;
+                if (kind == WorldMessage.TutorialShot)
+                {
+                    frame.Species = reader.ReadInt16();
+                    return frame.Species > 0;
+                }
                 if (kind == WorldMessage.Clock)
                 {
                     frame.WorldTime = reader.ReadDouble();

@@ -29,16 +29,37 @@ namespace SlimeRancherMultiplayer
         private float nextReconnect;
 
         internal string Status { get; private set; }
-        internal bool InLobby { get { return current.IsValid(); } }
+        internal bool InLobby { get { return Transport.IsLoopback || current.IsValid(); } }
         internal bool Busy { get { return creating || joining || publishing; } }
         internal string LobbyId { get { return LobbyProtocol.FormatId(current.m_SteamID); } }
-        internal int MemberCount { get { return InLobby ? SteamMatchmaking.GetNumLobbyMembers(current) : 0; } }
-        internal int Capacity { get { return InLobby ? SteamMatchmaking.GetLobbyMemberLimit(current) : 0; } }
-        internal bool IsHost { get { return InLobby && currentOwner == SteamUser.GetSteamID(); } }
+        internal int MemberCount { get { return Transport.IsLoopback ? 1 + Transport.ConnectedCount : InLobby ? SteamMatchmaking.GetNumLobbyMembers(current) : 0; } }
+        internal int Capacity { get { return Transport.IsLoopback ? 2 : InLobby ? SteamMatchmaking.GetLobbyMemberLimit(current) : 0; } }
+        internal bool IsHost { get { return Transport.IsLoopback ? Transport.IsListening : InLobby && currentOwner == SteamUser.GetSteamID(); } }
+
+        internal void StartLoopback(bool host)
+        {
+            if (Busy || InLobby) return;
+            bool opened = host ? Transport.ListenLoopback() : Transport.ConnectLoopback();
+            SetStatus(opened ? "Локальное подключение / Local IP" : Transport.LastState);
+        }
 
         internal IEnumerable<LobbyMember> DescribeMembers()
         {
             if (!InLobby) yield break;
+            if (Transport.IsLoopback)
+            {
+                ulong localId = IsHost ? 1UL : 2UL;
+                yield return new LobbyMember { Id = new CSteamID(localId), Name = Transport.PlayerName(localId),
+                    IsHost = IsHost, IsLocal = true };
+                if (Transport.HasConnectedPeers)
+                {
+                    ulong remoteId = IsHost ? 2UL : 1UL;
+                    var id = new CSteamID(remoteId);
+                    yield return new LobbyMember { Id = id, Name = Transport.PlayerName(remoteId),
+                        IsHost = !IsHost, Ping = Transport.GetPing(id) };
+                }
+                yield break;
+            }
             CSteamID local = SteamUser.GetSteamID();
             int count = MemberCount;
             for (int i = 0; i < count; i++)
@@ -125,7 +146,7 @@ namespace SlimeRancherMultiplayer
         internal void ReconnectIfNeeded()
         {
             float now = Time.realtimeSinceStartup;
-            if (!InLobby || Busy || Transport.HasPeers || Transport.IsListening || now < nextReconnect
+            if (Transport.IsLoopback || !InLobby || Busy || Transport.HasPeers || Transport.IsListening || now < nextReconnect
                 || currentOwner == SteamUser.GetSteamID()) return;
             nextReconnect = now + 4f;
             Transport.Connect(currentOwner);
@@ -157,7 +178,7 @@ namespace SlimeRancherMultiplayer
         private void LeaveCurrent()
         {
             Transport.Reset();
-            if (InLobby) SteamMatchmaking.LeaveLobby(current);
+            if (current.IsValid()) SteamMatchmaking.LeaveLobby(current);
             current = CSteamID.Nil;
             currentOwner = CSteamID.Nil;
         }

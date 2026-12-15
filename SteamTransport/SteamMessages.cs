@@ -27,7 +27,7 @@ namespace SlimeRancherMultiplayer
             try
             {
                 var message = (SteamNetworkingMessage_t)Marshal.PtrToStructure(pointer, typeof(SteamNetworkingMessage_t));
-                if (message.m_cbSize <= 0 || message.m_cbSize > ChatFrame.MaximumSize || message.m_pData == IntPtr.Zero) return null;
+                if (message.m_cbSize <= 0 || message.m_cbSize > System.Math.Max(ChatFrame.MaximumSize, EntityFrame.MaximumSize) || message.m_pData == IntPtr.Zero) return null;
                 var payload = new byte[message.m_cbSize];
                 Marshal.Copy(message.m_pData, payload, 0, payload.Length);
                 return payload;

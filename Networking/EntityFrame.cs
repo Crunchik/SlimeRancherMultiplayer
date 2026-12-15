@@ -8,6 +8,7 @@ namespace SlimeRancherMultiplayer
         internal long Id;
         internal short Species;
         internal byte Expression, ContactDamage;
+        internal byte[] RigPose;
         internal bool PullBlocked;
         internal float X, Y, Z, Yaw, Pitch, Roll, VX, VY, VZ;
     }
@@ -19,7 +20,10 @@ namespace SlimeRancherMultiplayer
         internal const int MaxParts = 16;
         internal const int Capacity = BatchSize * MaxParts;
         private const int HeaderSize = 20;
-        private const int RecordSize = 31;
+        private const int RecordSize = 32;
+        internal const int RigBoneCount = 12;
+        internal const int RigPoseSize = 3 + RigBoneCount * 9;
+        internal const int MaximumSize = HeaderSize + BatchSize * (RecordSize + RigPoseSize);
         private static sbyte Speed(float v) { return (sbyte)Math.Round(Math.Max(-127, Math.Min(127, v * 4))); }
 
         internal ulong Session;
@@ -58,6 +62,9 @@ namespace SlimeRancherMultiplayer
                     writer.Write(Speed(entry.VX));
                     writer.Write(Speed(entry.VY));
                     writer.Write(Speed(entry.VZ));
+                    bool hasRig = entry.RigPose != null && entry.RigPose.Length == RigPoseSize;
+                    writer.Write(hasRig);
+                    if (hasRig) writer.Write(entry.RigPose);
                 }
                 return buffer.ToArray();
             }
@@ -81,19 +88,24 @@ namespace SlimeRancherMultiplayer
                 if (delta && (reliable || count == 0)) return false;
                 parts &= 63;
                 if (session == 0 || parts < 1 || parts > MaxParts || part >= parts || count > BatchSize
-                    || (part < parts - 1 && count != BatchSize) || bytes.Length != HeaderSize + count * RecordSize) return false;
+                    || (part < parts - 1 && count != BatchSize) || bytes.Length < HeaderSize + count * RecordSize || bytes.Length > MaximumSize) return false;
                 var records = new EntityState[count];
                 for (int i = 0; i < count; i++)
                 {
+                    if (reader.BaseStream.Position + RecordSize > reader.BaseStream.Length) return false;
                     var state = new EntityState { Id = reader.ReadInt64(), Species = reader.ReadInt16(),
                         X = reader.ReadSingle(), Y = reader.ReadSingle(), Z = reader.ReadSingle(), Yaw = reader.ReadUInt16()*(360f/65535), Expression=reader.ReadByte(),
                         ContactDamage=reader.ReadByte(), Pitch = reader.ReadByte() * (360f / 255), Roll = reader.ReadByte() * (360f / 255),
                         VX = reader.ReadSByte() / 4f, VY = reader.ReadSByte() / 4f, VZ = reader.ReadSByte() / 4f };
+                    byte rig = reader.ReadByte();
+                    if (rig > 1 || (rig == 1 && reader.BaseStream.Position + RigPoseSize > reader.BaseStream.Length)) return false;
+                    if (rig == 1) state.RigPose = reader.ReadBytes(RigPoseSize);
                     state.PullBlocked=(state.Expression&128)!=0;
                     state.Expression&=127;
                     if (!IsValid(state)) return false;
                     records[i] = state;
                 }
+                if (reader.BaseStream.Position != reader.BaseStream.Length) return false;
                 frame = new EntityFrame { Session = session, Sequence = sequence, Stamp = stamp, Part = part, Parts = parts, Reliable = reliable, Delta = delta, Region=region, Records = records };
                 return true;
             }

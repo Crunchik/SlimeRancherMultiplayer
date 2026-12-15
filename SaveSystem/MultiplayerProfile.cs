@@ -30,6 +30,8 @@ namespace SlimeRancherMultiplayer
                 prefix: new HarmonyMethod(AccessTools.Method(typeof(MultiplayerProfile), "UseIsolatedPath")));
             harmony.Patch(AccessTools.Method(typeof(WeaponVacuum), "UpdateVacModeForInputs"),
                 postfix: new HarmonyMethod(AccessTools.Method(typeof(MultiplayerProfile), "SyncGuestInput")));
+            RanchSession.InstallGordoSync(harmony);
+            RanchSession.InstallGuestTutorial(harmony);
             var vacArgs = new[] { typeof(System.Collections.Generic.HashSet<GameObject>) };
             harmony.Patch(AccessTools.Method(typeof(WeaponVacuum), "Consume", vacArgs),
                 prefix: new HarmonyMethod(AccessTools.Method(typeof(RanchSession), "AllowLocalConsume")));

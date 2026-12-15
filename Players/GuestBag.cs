@@ -70,7 +70,7 @@ namespace SlimeRancherMultiplayer
             foreach (var item in counts) if (item.Value == 0) yield return State(session,item.Key);
             foreach (var item in counts) if (item.Value > 0) yield return State(session,item.Key);
         }
-        internal bool Release(SceneContext scene, Vector3 feet, WorldFrame request)
+        internal bool Release(SceneContext scene, Vector3 feet, WorldFrame request, ulong shooter = 0)
         {
             var id = (Identifiable.Id)request.Species;
             byte count;
@@ -91,6 +91,17 @@ namespace SlimeRancherMultiplayer
             if (actor == null) return false;
             counts[id] = (byte)(count - 1);
             Changed = id;
+            if (shooter != 0 && Identifiable.IsSlime(id))
+            {
+                var vacuumable = actor.GetComponent<Vacuumable>();
+                if (vacuumable != null)
+                {
+                    var shot = actor.AddComponent<GuestTutorialShot>();
+                    shot.Shooter = shooter;
+                    shot.Session = request.Session;
+                    vacuumable.Launch(Vacuumable.LaunchSource.PLAYER);
+                }
+            }
             actor.GetComponent<Rigidbody>().velocity = direction * 15f;
             return true;
         }

@@ -40,7 +40,15 @@ internal static class LobbyProtocolTests
         Check(door.Encode() == null, "overlength door id rejected");
         door.Location = "door\n1";
         Check(!DoorFrame.TryDecode(door.Encode(), out decoded), "control char door id rejected");
-        Console.WriteLine("PASS 4 ranch door protocol checks");
+        door.Location = "gordo045";
+        door.State = 0;
+        door.GordoBurst = true;
+        var burst = door.Encode();
+        Check(burst[0] == DoorFrame.GordoKind && DoorFrame.TryDecode(burst, out decoded)
+            && decoded.GordoBurst && decoded.Location == door.Location, "Gordo burst round trip");
+        door.State = 1;
+        Check(!DoorFrame.TryDecode(door.Encode(), out decoded), "invalid Gordo burst state rejected");
+        Console.WriteLine("PASS 6 ranch door and Gordo protocol checks");
     }
 
     private static void CheckPlotFrames()
@@ -254,9 +262,16 @@ internal static class LobbyProtocolTests
         records[0].VX = -2.25f;
         records[0].VZ = 60f;
         records[0].Roll = 90f;
+        records[0].RigPose = new byte[EntityFrame.RigPoseSize];
+        records[0].RigPose[0] = 48;
+        records[0].RigPose[EntityFrame.RigPoseSize - 1] = 127;
         var encoded = EntityFrame.Encode(1, 10, 0, 2, records, 0, 12);
-        Check(encoded.Length <= ChatFrame.MaximumSize && EntityFrame.TryDecode(encoded, out first), "packet fits Steam receive buffer");
+        Check(encoded.Length <= EntityFrame.MaximumSize && EntityFrame.TryDecode(encoded, out first), "packet fits Steam receive buffer");
         Check(first.Records[0].VX == -2.25f && first.Records[0].VZ == 31.75f && Math.Abs(first.Records[0].Roll - 90) < 2, "speed and rotation");
+        Check(first.Records[0].RigPose[0] == 48 &&
+            first.Records[0].RigPose[EntityFrame.RigPoseSize - 1] == 127 && first.Records[1].RigPose == null,
+            "authoritative rig pose round trip");
+        records[0].RigPose = null;
         records[0].PullBlocked = true;
         records[0].ContactDamage = 21;
         EntityFrame interaction;
@@ -275,7 +290,16 @@ internal static class LobbyProtocolTests
         Check(!EntityFrame.TryDecode(EntityFrame.Encode(1, 8, 0, 1, records, 0, 1), out first), "invalid actor position rejected");
         Check(EntityFrame.TryDecode(EntityFrame.Encode(1, 9, 0, 1, records, 0, 0), out first)
             && assemble.Accept(first, out accepted)[0].Length == 0 && assemble.Accept(second, out accepted) == null, "new empty snapshot supersedes previous actors");
-        Console.WriteLine("PASS 37 world and actor protocol checks");
+        WorldFrame tutorial;
+        var shot = new WorldFrame { Kind = WorldMessage.TutorialShot, Session = 1, Species = 7 };
+        Check(WorldFrame.TryDecode(WorldFrame.Encode(shot), out tutorial) &&
+            tutorial.Kind == shot.Kind && tutorial.Species == shot.Species, "guest tutorial shot round trip");
+        shot.Species = 0;
+        Check(!WorldFrame.TryDecode(WorldFrame.Encode(shot), out tutorial), "invalid tutorial shot rejected");
+        var corral = new WorldFrame { Kind = WorldMessage.TutorialCorral, Session = 1 };
+        Check(WorldFrame.TryDecode(WorldFrame.Encode(corral), out tutorial) &&
+            tutorial.Kind == corral.Kind, "guest tutorial corral round trip");
+        Console.WriteLine("PASS 41 world and actor protocol checks");
     }
 
     private static void CheckChatFrames()

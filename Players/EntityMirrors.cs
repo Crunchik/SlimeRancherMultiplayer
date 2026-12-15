@@ -31,7 +31,9 @@ namespace SlimeRancherMultiplayer
             internal float LastUpdate;
             internal bool HasUpdate;
             internal DamagePlayerOnTouch Touch;
-            internal float Step, Activity, Bounce, LastVertical;
+            internal float Step, Activity, JellyHeight, JellySpeed, LastVertical, FallSpeed;
+            internal Vector3 JellyLean;
+            internal bool HasRendered;
             internal Vector3 LastPoint;
 
             internal void Render(float now, float dt, Vector3 listener)
@@ -39,41 +41,75 @@ namespace SlimeRancherMultiplayer
                 if (Root==null) return;
                 Vector3 point;
                 Quaternion facing;
-                Track.Sample(now,out point,out facing);
+                Vector3 velocity;
+                Track.Sample(now, out point, out facing, out velocity);
                 var delta = point - LastPoint;
+                bool continuous = HasRendered && delta.sqrMagnitude < 1f && dt > 0f && dt < .1f;
+                HasRendered = true;
                 LastPoint = point;
-                if ((Slime || Bird) && dt>.0001f && delta.sqrMagnitude < 1f)
+                if (Slime)
                 {
-                    float vertical = delta.y/dt;
-                    float travel = new Vector2(delta.x,delta.z).magnitude;
-                    float ease = 1f - Mathf.Exp(-17f*dt);
-                    if (Slime)
+                    if (continuous) AnimateSlime(now, dt, listener, point, facing, velocity);
+                    if (Visual.Rig != null) Visual.Rig.Render(continuous ? dt : 0f);
+                    if (!continuous)
                     {
-                        // Deform the visual only. Keep the network point and aim independent.
-                        if (LastVertical < -1.35f && vertical > LastVertical * .4f)
-                        {
-                            Bounce = Mathf.Min(.115f, -LastVertical*.018f);
-                            if (Sounds != null) PlaySound(Sounds.bounceCue, now, listener, point);
-                        }
-                        if (LastVertical < .35f && vertical > 1.6f && Sounds != null)
-                            PlaySound(Sounds.jumpCue != null ? Sounds.jumpCue : Sounds.voiceJumpCue, now, listener, point);
-                        LastVertical = vertical;
-                        Bounce = Mathf.MoveTowards(Bounce,0f,dt*.73f);
-                        Activity = Mathf.Lerp(Activity,Mathf.Min(.095f,Mathf.Abs(vertical)*.019f)-Bounce,ease);
-                        float width = 1f / Mathf.Sqrt(1f+Activity);
-                        Root.transform.localScale = new Vector3(width,1f+Activity,width);
-                    }
-                    else
-                    {
-                        Step = Mathf.Repeat(Step + Mathf.Min(travel*7.7f,dt*21f), 2f*Mathf.PI);
-                        Activity = Mathf.Lerp(Activity, Mathf.Clamp01(travel/dt)*Mathf.Clamp01(1f-Mathf.Abs(vertical)*.55f), ease);
-                        point.y += Mathf.Abs(Mathf.Sin(Step)) * Activity * .036f;
-                        facing *= Quaternion.Euler(0,0,Mathf.Sin(Step)*Activity*5.5f);
+                        JellyHeight = JellySpeed = FallSpeed = 0f;
+                        JellyLean = Vector3.zero;
+                        LastVertical = velocity.y;
+                        Visual.DeformSlime(Vector3.one, Quaternion.identity);
                     }
                 }
-                Root.transform.SetPositionAndRotation(point,facing);
+                else if (Bird && continuous)
+                {
+                    float travel = new Vector2(delta.x, delta.z).magnitude;
+                    Step = Mathf.Repeat(Step + Mathf.Min(travel * 7.7f, dt * 21f), 2f * Mathf.PI);
+                    float ease = 1f - Mathf.Exp(-17f * dt);
+                    Activity = Mathf.Lerp(Activity, Mathf.Clamp01(travel / dt) *
+                        Mathf.Clamp01(1f - Mathf.Abs(velocity.y) * .55f), ease);
+                    point.y += Mathf.Abs(Mathf.Sin(Step)) * Activity * .036f;
+                    facing *= Quaternion.Euler(0, 0, Mathf.Sin(Step) * Activity * 5.5f);
+                }
+                Root.transform.SetPositionAndRotation(point, facing);
                 if(Hull!=null)Hull.Move();
                 if (Touch != null && now - LastUpdate > .8f) Touch.SetBlocked(true);
+            }
+
+            private void AnimateSlime(float now, float dt, Vector3 listener, Vector3 point,
+                Quaternion facing, Vector3 velocity)
+            {
+                if (velocity.y < -.65f) FallSpeed = Mathf.Max(FallSpeed, -velocity.y);
+                else if (FallSpeed > 0f)
+                {
+                    float impact = FallSpeed;
+                    FallSpeed = 0f;
+                    if (impact > 1.5f)
+                    {
+                        JellySpeed = Mathf.Min(JellySpeed, -Mathf.Clamp(impact * 1.6f, 4f, 12f));
+                        if (Sounds != null) PlaySound(Sounds.bounceCue, now, listener, point);
+                    }
+                }
+                if (LastVertical < 1.6f && velocity.y >= 1.6f)
+                {
+                    JellySpeed = Mathf.Max(JellySpeed, 3f);
+                    if (Sounds != null)
+                        PlaySound(Sounds.jumpCue != null ? Sounds.jumpCue : Sounds.voiceJumpCue, now, listener, point);
+                }
+                LastVertical = velocity.y;
+
+                float stretch = Mathf.Min(.17f, Mathf.Abs(velocity.y) * .023f);
+                int steps = Mathf.CeilToInt(dt * 120f);
+                float step = dt / steps;
+                for (int i = 0; i < steps; i++)
+                {
+                    JellySpeed += ((stretch - JellyHeight) * 420f - JellySpeed * 10f) * step;
+                    JellyHeight = Mathf.Clamp(JellyHeight + JellySpeed * step, -.30f, .29f);
+                }
+                Vector3 local = Quaternion.Inverse(facing) * new Vector3(velocity.x, 0f, velocity.z);
+                Vector3 lean = Vector3.ClampMagnitude(new Vector3(local.z, 0f, -local.x) * 2f, 12f);
+                JellyLean = Vector3.Lerp(JellyLean, lean, 1f - Mathf.Exp(-10f * dt));
+                float height = 1f + JellyHeight;
+                float width = 1f / Mathf.Sqrt(height);
+                Visual.DeformSlime(new Vector3(width, height, width), Quaternion.Euler(JellyLean));
             }
 
             internal void PlaySound(SECTR_AudioCue cue, float now, Vector3 listener, Vector3 point)
@@ -242,6 +278,7 @@ namespace SlimeRancherMultiplayer
                 {
                     var app=candidate.Transform.GetComponentInChildren<SlimeAppearanceApplicator>();
                     if(app!=null && (int)app.SlimeExpression<=20)entry.Expression=(byte)app.SlimeExpression;
+                    if (app != null) entry.RigPose = SlimeReplicaRig.Capture(candidate.Transform, app);
                     var contact = candidate.Transform.GetComponent<DamagePlayerOnTouch>();
                     if (contact != null && contact.enabled && !(bool)DamageBlocked.GetValue(contact))
                         entry.ContactDamage = (byte)Mathf.Clamp((int)DamageAmount.GetValue(contact), 0, byte.MaxValue);
@@ -327,6 +364,7 @@ namespace SlimeRancherMultiplayer
                 if (mirror.Slime)
                 {
                     mirror.Visual.SetExpression(entry.Expression);
+                    if (mirror.Visual.Rig != null) mirror.Visual.Rig.SetPose(entry.RigPose);
                     if (mirror.Sounds != null && mirror.HasUpdate && mirror.Expression != entry.Expression)
                     {
                         var expression = (SlimeFace.SlimeExpression)entry.Expression;
@@ -434,23 +472,28 @@ namespace SlimeRancherMultiplayer
         internal static GameObject CreateVisual(GameObject prefab, Identifiable.Id species)
         {
             var root = new GameObject("SRMP " + species);
-            Contact.Animal(root,prefab,species);
+            bool slime = Identifiable.IsSlime(species);
+            var lookup = GameContext.Instance == null ? null : GameContext.Instance.LookupDirector;
+            var canonical = slime && lookup != null ? lookup.GetPrefab(species) : null;
+            Contact.Animal(root, canonical != null ? canonical : prefab, species);
             var assets = root.AddComponent<ReplicaResources>();
-            int visible = !Application.isBatchMode ? CopyRenderers(prefab,root,assets) : 0;
-            if(visible==0 && !Application.isBatchMode && Identifiable.IsSlime(species))
+            var visualRoot = new GameObject("SRMP model");
+            visualRoot.transform.SetParent(root.transform, false);
+            int visible = 0;
+            if (!Application.isBatchMode && canonical != null)
             {
-                var lookup=GameContext.Instance.LookupDirector;
-                var source=lookup.GetPrefab(species);
-                if(source!=null && source.GetComponentInChildren<SlimeAppearanceApplicator>(true)!=null)
+                if (canonical.GetComponentInChildren<SlimeAppearanceApplicator>(true) != null)
                 {
                     var staging=new GameObject("SRMP appearance staging");
                     staging.SetActive(false);
                     try
                     {
-                        var preview=UnityEngine.Object.Instantiate(source,staging.transform,false);
+                        var preview=UnityEngine.Object.Instantiate(canonical,staging.transform,false);
                         foreach(var script in preview.GetComponentsInChildren<MonoBehaviour>(true))
-                            if(!(script is SlimeAppearanceApplicator) && !(script is RubberBoneEffect))
+                            if (!(script is SlimeAppearanceApplicator) && !(script is RubberBoneEffect))
                                 UnityEngine.Object.DestroyImmediate(script);
+                        foreach (var animator in preview.GetComponentsInChildren<Animator>(true))
+                            animator.enabled = false;
                         foreach(var collider in preview.GetComponentsInChildren<Collider>(true))collider.enabled=false;
                         foreach(var rb in preview.GetComponentsInChildren<Rigidbody>(true))
                         {rb.isKinematic=true;rb.detectCollisions=false;}
@@ -458,7 +501,15 @@ namespace SlimeRancherMultiplayer
                         {audio.playOnAwake=false;audio.enabled=false;}
                         preview.SetActive(true);
                         staging.SetActive(true);
-                        visible=CopyRenderers(preview,root,assets);
+                        foreach (var rubber in preview.GetComponentsInChildren<RubberBoneEffect>(true))
+                            rubber.enabled = false;
+                        var app = preview.GetComponentInChildren<SlimeAppearanceApplicator>();
+                        if (app != null && app.Bones != null && preview.GetComponentInChildren<SkinnedMeshRenderer>() != null)
+                        {
+                            preview.transform.SetParent(visualRoot.transform, false);
+                            assets.Rig = new SlimeReplicaRig(preview.transform, app);
+                            visible = 1;
+                        }
                     }
                     catch(System.Exception error)
                     {
@@ -467,19 +518,22 @@ namespace SlimeRancherMultiplayer
                     finally{staging.SetActive(false);UnityEngine.Object.Destroy(staging);}
                 }
             }
+            if (visible == 0 && !Application.isBatchMode)
+                visible = CopyRenderers(canonical != null ? canonical : prefab, visualRoot, assets);
             if(visible==0 && !Application.isBatchMode)
             {
                 var shape=GameObject.CreatePrimitive(Identifiable.IsPlort(species)?PrimitiveType.Cube:PrimitiveType.Sphere);
                 shape.name="SRMP 3D placeholder";
                 shape.GetComponent<Collider>().enabled=false;
                 UnityEngine.Object.Destroy(shape.GetComponent<Collider>());
-                shape.transform.SetParent(root.transform,false);
+                shape.transform.SetParent(visualRoot.transform,false);
                 shape.transform.localScale=Identifiable.IsSlime(species)?new Vector3(.86f,.69f,.86f):Vector3.one*.36f;
                 var material=new Material(shape.GetComponent<MeshRenderer>().sharedMaterial);
                 material.color=Identifiable.IsSlime(species)?new Color(.83f,.44f,.56f):new Color(.85f,.66f,.38f);
                 shape.GetComponent<MeshRenderer>().sharedMaterial=material;
                 assets.Materials.Add(material);
             }
+            if (slime) assets.BindSlimeBody(visualRoot.transform);
             return root;
         }
 
@@ -492,8 +546,22 @@ namespace SlimeRancherMultiplayer
             {
                 var app=prefab.GetComponentInChildren<SlimeAppearanceApplicator>(true);
                 var face=app==null || app.Appearance==null ? null : app.Appearance.Face;
+                // A flat replica has no LODGroup, so copying every tier draws overlapping bodies.
+                var lowerLods = new HashSet<Renderer>();
+                foreach (var group in prefab.GetComponentsInChildren<LODGroup>(true))
+                {
+                    if (!group.enabled) continue;
+                    var levels = group.GetLODs();
+                    var primary = new HashSet<Renderer>();
+                    if (levels.Length > 0) primary.UnionWith(levels[0].renderers);
+                    for (int i = 1; i < levels.Length; i++)
+                        foreach (var renderer in levels[i].renderers)
+                            if (!primary.Contains(renderer)) lowerLods.Add(renderer);
+                }
+
                 foreach (Renderer source in prefab.GetComponentsInChildren<Renderer>(!prefab.activeInHierarchy))
                 {
+                    if (lowerLods.Contains(source)) continue;
                     var node = source.transform;
                     while(node != prefab.transform && node.gameObject.activeSelf)node=node.parent;
                     if(node!=prefab.transform)continue;
@@ -547,7 +615,9 @@ namespace SlimeRancherMultiplayer
         {
             var child = new GameObject(source.name).transform;
             child.SetParent(parent, false);
-            child.localPosition = prefab.InverseTransformPoint(source.position);
+            // The replica root is unscaled. Keep the model's scale in both the
+            // renderer offset and its size so larger variants stay aligned.
+            child.localPosition = Quaternion.Inverse(prefab.rotation) * (source.position - prefab.position);
             child.localRotation = Quaternion.Inverse(prefab.rotation) * source.rotation;
             child.localScale = source.lossyScale;
             return child;
@@ -650,6 +720,28 @@ namespace SlimeRancherMultiplayer
 
     public sealed class ReplicaResources : MonoBehaviour
     {
+        private Transform slimeBody;
+        private Vector3 footPivot;
+        internal SlimeReplicaRig Rig;
+
+        internal void BindSlimeBody(Transform body)
+        {
+            slimeBody = body;
+            var renderers = body.GetComponentsInChildren<Renderer>();
+            if (renderers.Length == 0) return;
+            float minY = renderers[0].bounds.min.y;
+            foreach (var renderer in renderers) minY = Mathf.Min(minY, renderer.bounds.min.y);
+            footPivot = new Vector3(0f, minY - body.position.y, 0f);
+        }
+
+        internal void DeformSlime(Vector3 scale, Quaternion lean)
+        {
+            if (slimeBody == null || (Rig != null && Rig.HasPose)) return;
+            slimeBody.localScale = scale;
+            slimeBody.localRotation = lean;
+            slimeBody.localPosition = footPivot - lean * Vector3.Scale(footPivot, scale);
+        }
+
         private SlimeFace face;
         private MeshRenderer faceMesh;
         private Material[] slots;
@@ -669,6 +761,7 @@ namespace SlimeRancherMultiplayer
         }
         internal bool SetExpression(byte code)
         {
+            if (Rig != null) return Rig.SetExpression(code);
             if(faceMesh==null || face==null || code==lastExpression)return false;
             lastExpression=code;
             foreach (var state in face.ExpressionFaces)

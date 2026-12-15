@@ -51,6 +51,8 @@ namespace SlimeRancherMultiplayer
             "Mika   ·   Я у загона. Видишь курицу?", "Rin   ·   Да, сейчас поймаю!", "Mika   ·   Давай отнесём её в курятник."
         };
         private bool worldSmoke;
+        private bool localIpMode;
+        private string localIpLaunch;
         private bool resumeSmoke, stressTest;
         private bool cropTestStarted, cropTestPassed;
         private bool worldSmokeStarted;
@@ -82,6 +84,8 @@ namespace SlimeRancherMultiplayer
             LobbyProtocol.TryReadLaunchLobby(args, out launchLobby);
             int preview = Array.IndexOf(args, "-srmp-ui-preview");
             smoke = (Application.isBatchMode || preview >= 0) && Array.IndexOf(args, "-srmp-smoke-lobbies") >= 0;
+            if (Array.IndexOf(args, "-srmp-local-host") >= 0) localIpLaunch = "host";
+            else if (Array.IndexOf(args, "-srmp-local-join") >= 0) localIpLaunch = "guest";
             worldSmoke = smoke && Array.IndexOf(args, "-srmp-smoke-world") >= 0;
             resumeSmoke = worldSmoke && Array.IndexOf(args, "-srmp-smoke-resume") >= 0;
             if (worldSmoke && preview >= 0 && preview + 1 < args.Length) previewPath = args[preview + 1];
@@ -120,6 +124,18 @@ namespace SlimeRancherMultiplayer
                 RanchSession.MenuOpen = visible;
                 bool inLobby = service.InLobby;
                 ranch.Tick(inLobby);
+                if (localIpLaunch == "host" && ranch.CanHost)
+                {
+                    if (ranch.StartHost(false)) localIpLaunch = null;
+                }
+                else if (localIpLaunch == "guest" && ranch.CanJoin)
+                {
+                    if (ranch.Join())
+                    {
+                        localIpLaunch = null;
+                        SetVisible(false);
+                    }
+                }
                 UpdateFeedback();
                 // Returning from friend search should lead to the actual ranch, including a failed join.
                 bool joinable = inLobby && ranch.CanJoin;
@@ -161,6 +177,11 @@ namespace SlimeRancherMultiplayer
             if (!SteamManager.Initialized) return;
             service = new SteamLobby();
             ranch = new RanchSession(service.Transport);
+            if (localIpLaunch != null)
+            {
+                service.StartLoopback(localIpLaunch == "host");
+                return;
+            }
             if (launchLobby == 0) return;
             SetVisible(true);
             service.Join(new CSteamID(launchLobby));
@@ -579,11 +600,36 @@ namespace SlimeRancherMultiplayer
                 var tabby=Identifiable.Id.TABBY_SLIME;
                 var loaded=EntityMirrors.CreateVisual(GameContext.Instance.LookupDirector.GetPrefab(tabby),tabby);
                 if(loaded.GetComponentInChildren<SpriteRenderer>()!=null ||
-                    loaded.transform.Find("SRMP 3D placeholder")!=null || loaded.GetComponentInChildren<MeshRenderer>()==null)
+                    loaded.transform.Find("SRMP model/SRMP 3D placeholder")!=null || loaded.GetComponentInChildren<SkinnedMeshRenderer>()==null)
                     throw new Exception("Tabby did not use a game mesh");
                 Debug.Log("[SRMP SMOKE] tabby face change="+loaded.GetComponent<ReplicaResources>().SetExpression(15));
                 Destroy(loaded);
                 Debug.Log("[SRMP SMOKE] Tabby prefab built its 3D appearance; F8 cursor acquired and restored");
+                foreach (var species in new[] { Identifiable.Id.PINK_SLIME, Identifiable.Id.ROCK_SLIME,
+                    Identifiable.Id.TABBY_SLIME, Identifiable.Id.PINK_TABBY_LARGO })
+                {
+                    var model = EntityMirrors.CreateVisual(GameContext.Instance.LookupDirector.GetPrefab(species), species);
+                    try
+                    {
+                        var body = model.transform.Find("SRMP model");
+                        var mesh = body.GetComponentInChildren<SkinnedMeshRenderer>();
+                        if (mesh == null || body.Find("SRMP 3D placeholder") != null)
+                            throw new Exception("Missing game mesh for " + species);
+                        var source = body.GetComponentInChildren<SlimeAppearanceApplicator>();
+                        var rig = model.GetComponent<ReplicaResources>().Rig;
+                        var pose = SlimeReplicaRig.Capture(source.transform, source);
+                        if (rig == null || pose == null) throw new Exception("Missing replicated rig for " + species);
+                        pose[0] = 60;
+                        pose[1] = 38;
+                        pose[2] = 48;
+                        rig.SetPose(pose);
+                        rig.Render(0f);
+                        if (Mathf.Abs(body.GetChild(0).localScale.x - 1.25f) > .01f || model.transform.localScale != Vector3.one)
+                            throw new Exception("Slime rig scale did not apply independently for " + species);
+                    }
+                    finally { Destroy(model); }
+                }
+                Debug.Log("[SRMP SMOKE] pink, rock, tabby and largo use native skeletons and apply replicated scale");
             }
             var position=scene.Player.transform.position;
             var remote=new RemoteAvatar("Coop");
@@ -755,6 +801,24 @@ namespace SlimeRancherMultiplayer
             Destroy(support);
             if (!added || !finished) { EndSmoke(false,"guest inventory or vacuum tutorial failed"); yield break; }
             Debug.Log("[SRMP SMOKE] ripe attached carrot detached; guest inventory and tutorial countdown confirmed");
+            var shotTracker = trackers[TutorialDirector.Id.SHOOTING];
+            var shotEnd = HarmonyLib.AccessTools.Field(shotTracker.GetType(), "endTime");
+            object oldShotEnd = shotEnd.GetValue(shotTracker);
+            bool credited;
+            try
+            {
+                tracker.SetValue(tutorial, shotTracker);
+                shotEnd.SetValue(shotTracker, float.PositiveInfinity);
+                RanchSession.ApplyGuestTutorial(scene, new WorldFrame { Kind = WorldMessage.TutorialCorral });
+                credited = !float.IsPositiveInfinity((float)shotEnd.GetValue(shotTracker));
+            }
+            finally
+            {
+                shotEnd.SetValue(shotTracker, oldShotEnd);
+                tracker.SetValue(tutorial, previous);
+            }
+            if (!credited) { EndSmoke(false, "guest corral tutorial did not complete"); yield break; }
+            Debug.Log("[SRMP SMOKE] guest corral confirmation started the native shooting tutorial countdown");
             cropTestPassed=true;
         }
 
@@ -1104,7 +1168,9 @@ namespace SlimeRancherMultiplayer
                 : ranch.Refreshing ? L("Ждём полные данные от хоста. Игра продолжается.", "Waiting for a full update from the host. You can keep playing.")
                 : !string.IsNullOrEmpty(ranch.Status) ? TranslateStatus(ranch.Status)
                 : service.IsHost ? L("После загрузки ранчо друзья смогут войти", "Friends can join once the ranch loads")
-                : !service.Transport.HasConnectedPeers ? L("Вы уже в лобби. Steam устанавливает соединение с хостом.", "You are in the lobby. Steam is connecting to the host.")
+                : !service.Transport.HasConnectedPeers ? (service.Transport.IsLoopback
+                    ? TranslateStatus(service.Transport.LastState ?? service.Status)
+                    : L("Вы уже в лобби. Steam устанавливает соединение с хостом.", "You are in the lobby. Steam is connecting to the host."))
                 : L("Кнопка входа появится после загрузки ранчо.", "Join becomes available after the ranch loads."))
                 : localPreview ? L("Создайте лобби или найдите друга в Steam.","Create a lobby or find a Steam friend.")
                 : service == null ? L("Войдите в Steam. Если лобби недоступно, перезапустите игру через лаунчер.", "Sign in to Steam. If lobbies stay unavailable, restart the game from the launcher.")
@@ -1135,6 +1201,27 @@ namespace SlimeRancherMultiplayer
             if (service != null && service.Busy) { DrawWaiting(); return; }
             if (service == null || !service.InLobby)
             {
+                if (Button("local-ip-mode", localIpMode ? L("Назад к Steam", "Back to Steam") :
+                    L("Два окна на одном ПК", "Two windows on one PC"), false, GUILayout.Height(35)))
+                    localIpMode = !localIpMode;
+                if (localIpMode)
+                {
+                    GUILayout.Space(10);
+                    GUILayout.Label("127.0.0.1:4333", theme.Section);
+                    GUILayout.Label(L("Откройте ранчо в первом окне и подключитесь во втором.",
+                        "Host a ranch in the first window and connect in the second."), theme.Body);
+                    GUILayout.FlexibleSpace();
+                    if (Button("local-ip-host", L("Создать по IP", "Host by IP"), true, GUILayout.Height(46)) && service != null)
+                        menuAction = () =>
+                        {
+                            service.StartLoopback(true);
+                            if (ranch.ShareLoadedRanch()) SetVisible(false);
+                        };
+                    GUILayout.Space(6);
+                    if (Button("local-ip-join", L("Подключиться по IP", "Connect by IP"), false, GUILayout.Height(46)) && service != null)
+                        menuAction = () => service.StartLoopback(false);
+                    return;
+                }
                 GUILayout.Label(L("Кто может войти", "Who can join"), theme.Section);
                 GUILayout.Space(6);
                 GUILayout.BeginHorizontal();
@@ -1173,6 +1260,9 @@ namespace SlimeRancherMultiplayer
             }
             GUILayout.Space(7);
             if (!MultiplayerProfile.Isolated) GUILayout.Label(L("Запустите игру через новый EXE.", "Use the updated launcher."), theme.Body);
+            if (ranch.CanShareLoadedRanch && Button("share-loaded-ranch", L("Открыть это ранчо", "Share this ranch"),
+                true, GUILayout.Height(48)))
+                menuAction = () => { if (ranch.ShareLoadedRanch()) SetVisible(false); };
             DrawLobbyActions(ranch.CanHost,ranch.CanJoin,!service.Transport.IsListening && string.IsNullOrEmpty(ranch.Status));
         }
 
@@ -1195,7 +1285,7 @@ namespace SlimeRancherMultiplayer
                 GUILayout.Label(L("Можно пообщаться в чате, пока ранчо загружается.", "Chat with friends while the ranch loads."), theme.Body);
             GUILayout.FlexibleSpace();
             GUILayout.BeginHorizontal();
-            if (Button("invite", L("Пригласить", "Invite"), !canHost && !canJoin, GUILayout.Height(40)) && service!=null) menuAction = OpenInvites;
+            if ((service == null || !service.Transport.IsLoopback) && Button("invite", L("Пригласить", "Invite"), !canHost && !canJoin, GUILayout.Height(40)) && service!=null) menuAction = OpenInvites;
             GUILayout.Space(12);
             if (Button("leave", L("Выйти из лобби", "Leave lobby"), false, GUILayout.Height(40)) && service!=null) menuAction = () => { ranch.Stop(); service.Leave(); };
             GUILayout.EndHorizontal();

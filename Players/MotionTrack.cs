@@ -44,6 +44,19 @@ namespace SlimeRancherMultiplayer
 
         internal void Sample(float now, out Vector3 position, out Quaternion rotation)
         {
+            Vector3 velocity;
+            Sample(now, out position, out rotation, out velocity);
+        }
+
+        internal void Sample(float now, out Vector3 position, out Quaternion rotation, out Vector3 velocity)
+        {
+            velocity = Vector3.zero;
+            if (count == 0)
+            {
+                position = Vector3.zero;
+                rotation = Quaternion.identity;
+                return;
+            }
             float t = now - delay;
             Key a = keys[0];
             position = a.Point;
@@ -61,6 +74,7 @@ namespace SlimeRancherMultiplayer
                 Vector3 v1 = Tangent(b.Velocity*dt,chord,length);
                 position = a.Point + chord*(u*u*(3-2*u)) + u*(1-u)*((1-u)*v0-u*v1);
                 rotation = Quaternion.Slerp(a.Rotation,b.Rotation,u);
+                velocity = Vector3.Lerp(a.Velocity, b.Velocity, u);
                 return;
             }
             // Only coast briefly on missing samples, and brake to a stop.
@@ -69,6 +83,7 @@ namespace SlimeRancherMultiplayer
                 (a.Point-keys[count-2].Point).magnitude / Mathf.Max(.001f,a.At-keys[count-2].At));
             position=a.Point+coast*(drift*(1-drift/.12f));
             rotation=a.Rotation;
+            velocity = a.Velocity * (1f - drift / .06f);
         }
 
         private static Vector3 Tangent(Vector3 v,Vector3 direction,float length)

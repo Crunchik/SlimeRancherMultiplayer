@@ -10,7 +10,7 @@ internal static partial class Launcher
 {
     internal sealed class CloudUpdate
     {
-        internal const string Current = "0.9.9";
+        internal const string Current = "0.9.15";
         internal const string Repository = "https://github.com/Crunchik/SlimeRancherMultiplayer";
         private const string Api = "https://api.github.com/repos/Crunchik/SlimeRancherMultiplayer/contents/";
         private const int Limit = 32 * 1024 * 1024;

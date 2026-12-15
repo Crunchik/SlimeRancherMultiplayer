@@ -18,6 +18,60 @@ namespace SlimeRancherMultiplayer
         private HSteamListenSocket listener = HSteamListenSocket.Invalid;
         private CSteamID lobby = CSteamID.Nil;
 
+        internal const ushort LoopbackPort = 4333;
+        private const ulong LoopbackHost = 1;
+        internal bool IsLoopback { get; private set; }
+        internal ulong LocalPlayerId { get { return IsLoopback ? (IsListening ? LoopbackHost : 0) : SteamUser.GetSteamID().m_SteamID; } }
+        internal int ConnectedCount { get { return connected.Count; } }
+
+        internal string PlayerName(ulong id)
+        {
+            if (IsLoopback) return id == LoopbackHost ? "Host / Хост" : "Guest / Гость";
+            return SteamFriends.GetFriendPersonaName(new CSteamID(id));
+        }
+
+        private static SteamNetworkingIPAddr LoopbackAddress()
+        {
+            var address = new SteamNetworkingIPAddr();
+            address.SetIPv4(0x7f000001, LoopbackPort);
+            return address;
+        }
+
+        private static SteamNetworkingConfigValue_t[] LoopbackOptions()
+        {
+            var option = new SteamNetworkingConfigValue_t();
+            option.m_eValue = ESteamNetworkingConfigValue.k_ESteamNetworkingConfig_IP_AllowWithoutAuth;
+            option.m_eDataType = ESteamNetworkingConfigDataType.k_ESteamNetworkingConfig_Int32;
+            option.m_val.m_int32 = 2;
+            return new[] { option };
+        }
+
+        internal bool ListenLoopback()
+        {
+            var address = LoopbackAddress();
+            var options = LoopbackOptions();
+            listener = SteamNetworkingSockets.CreateListenSocketIP(ref address, options.Length, options);
+            IsLoopback = IsListening;
+            NoteState(IsLoopback ? "IP хост ждёт гостя" : "Не удалось открыть порт 4333");
+            return IsLoopback;
+        }
+
+        internal bool ConnectLoopback()
+        {
+            var address = LoopbackAddress();
+            var options = LoopbackOptions();
+            var handle = SteamNetworkingSockets.ConnectByIPAddress(ref address, options.Length, options);
+            if (handle == HSteamNetConnection.Invalid)
+            {
+                NoteState("Не удалось подключиться к 127.0.0.1:4333");
+                return false;
+            }
+            IsLoopback = true;
+            peers.Add(handle, new CSteamID(LoopbackHost));
+            NoteState("Подключаемся к 127.0.0.1:4333");
+            return true;
+        }
+
         internal ulong OwnerId
         {
             get
@@ -150,7 +204,7 @@ namespace SlimeRancherMultiplayer
 
         internal bool SendChat(string text)
         {
-            ulong sender = IsListening ? SteamUser.GetSteamID().m_SteamID : 0;
+            ulong sender = IsListening ? LocalPlayerId : 0;
             byte[] message = ChatFrame.Encode(sender, text);
             if (message == null) return false;
             if (IsListening)
@@ -169,7 +223,7 @@ namespace SlimeRancherMultiplayer
             foreach (var peer in peers)
             {
                 // Check membership once per connection and frame, not for each pose.
-                bool allowed=!IsListening || IsMember(peer.Value);
+                bool allowed=IsLoopback || !IsListening || IsMember(peer.Value);
                 int drained = 0;
                 while (drained < 256)
                 {
@@ -195,7 +249,7 @@ namespace SlimeRancherMultiplayer
                             else PacketErrors++;
                             continue;
                         }
-                        if (message[0] == DoorFrame.Kind)
+                        if (message[0] == DoorFrame.Kind || message[0] == DoorFrame.GordoKind)
                         {
                             DoorFrame door;
                             if (!IsListening && DoorReceived != null && DoorFrame.TryDecode(message, out door)) DoorReceived(door);
@@ -249,7 +303,7 @@ namespace SlimeRancherMultiplayer
         private void AddChat(ulong author, string text)
         {
             if (chat.Count == 40) chat.Dequeue();
-            var name = SteamFriends.GetFriendPersonaName(new CSteamID(author));
+            var name = PlayerName(author);
             chat.Enqueue(name + ": " + text);
             ChatRevision++;
         }
@@ -261,8 +315,9 @@ namespace SlimeRancherMultiplayer
             if (IsListening && change.m_info.m_hListenSocket == listener
                 && state == ESteamNetworkingConnectionState.k_ESteamNetworkingConnectionState_Connecting && !peers.ContainsKey(handle))
             {
-                CSteamID peer = change.m_info.m_identityRemote.GetSteamID();
-                if (!IsMember(peer) || peers.ContainsValue(peer) || SteamNetworkingSockets.AcceptConnection(handle) != EResult.k_EResultOK)
+                CSteamID peer = IsLoopback ? new CSteamID(2) : change.m_info.m_identityRemote.GetSteamID();
+                bool permitted = IsLoopback ? peers.Count == 0 : IsMember(peer);
+                if (!permitted || peers.ContainsValue(peer) || SteamNetworkingSockets.AcceptConnection(handle) != EResult.k_EResultOK)
                 {
                     SteamNetworkingSockets.CloseConnection(handle, 1000, "Connection declined", false);
                     return;
@@ -323,6 +378,7 @@ namespace SlimeRancherMultiplayer
             if (IsListening) SteamNetworkingSockets.CloseListenSocket(listener);
             listener = HSteamListenSocket.Invalid;
             lobby = CSteamID.Nil;
+            IsLoopback = false;
             PacketErrors=0;
             LastState = null;
             chat.Clear();
