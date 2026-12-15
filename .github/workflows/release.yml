@@ -49,8 +49,7 @@ jobs:
           sha256sum --check SHA256SUMS.txt
           raw "Documentation/releases/$tag.md" > notes.md
           if gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json assets -q '.assets[].name' > existing-assets; then
-            grep -Fxq -- "$exe" existing-assets
-            grep -Fxq -- SHA256SUMS.txt existing-assets
+            gh release upload "$tag" "$exe" SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --clobber
             exit 0
           fi
           gh release create "$tag" "$exe" SHA256SUMS.txt \

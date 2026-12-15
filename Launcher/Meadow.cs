@@ -51,10 +51,9 @@ internal static partial class Launcher
                 home=index==0;
                 using(var g=Graphics.FromImage(landscape))
                 {
-                    g.Clear(DeepRim);
                     g.SmoothingMode=SmoothingMode.AntiAlias;
                     g.TextRenderingHint=System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
-                    Fill(g,new Rectangle(2,2,924,687),24,Rim);
+                    g.Clear(Rim);
                     Fill(g,new Rectangle(18,89,310,579),20,Paper);
                     Fill(g,new Rectangle(338,89,572,579),20,Paper);
                     GameIcon(g,0,64,44,73);

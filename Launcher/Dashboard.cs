@@ -15,7 +15,7 @@ internal static partial class Launcher
         static readonly Color Paper=Color.FromArgb(179,228,234), Ink=Color.FromArgb(44,55,66),
             Secondary=Color.FromArgb(52,85,98), Pine=Color.FromArgb(224,74,130), Sand=Color.FromArgb(211,240,236),
             Rule=Color.FromArgb(140,207,218), White=Color.FromArgb(232,249,245), Ocean=Color.FromArgb(239,244,154);
-        static readonly Color Rim=Color.FromArgb(52,179,213), DeepRim=Color.FromArgb(22,139,172);
+        static readonly Color Rim=Color.FromArgb(52,179,213);
         readonly Library library;
         readonly Meadow body=new Meadow();
         readonly Panel content=new Panel { BackColor=Paper };
@@ -43,18 +43,17 @@ internal static partial class Launcher
             Controls.Add(body);
             body.MouseDown+=(s,e)=>{if(e.Button==MouseButtons.Left && e.Y<77) DragWindow();};
             KeyDown+=(s,e)=>{if(e.KeyCode==Keys.Escape && !busy){e.Handled=true;Close();}};
-            close=Add(body,"×",865,0,62,62,Close,true);
-            minimize=Add(body,"−",803,0,61,61,()=>WindowState=FormWindowState.Minimized,false);
+            close=Add(body,"×",854,12,44,44,Close,true);
+            minimize=Add(body,"−",802,12,44,44,()=>WindowState=FormWindowState.Minimized,false);
             close.AccessibleName="Закрыть лаунчер";
             minimize.AccessibleName="Свернуть лаунчер";
             ((Key)close).Chrome=true;
             close.ForeColor=Ink;
-            close.Font=new Font("Segoe UI Semibold",29,GraphicsUnit.Pixel);
             ((Key)minimize).Chrome=true;
             play=Add(body,"Играть",0,0,290,66,()=>Work(()=>Run(library.Cache,"launch",Report),"Игра запущена",true),true);
-            help=Add(body,"Как играть вдвоём",374,582,500,66,ShowPlayHelp,false);
-            withMods=Add(body,"Включить",374,300,246,64,()=>SetMods(true));
-            withoutMods=Add(body,"Отключить",628,300,246,64,()=>SetMods(false));
+            help=Add(body,"Как играть вдвоём",374,582,500,49,ShowPlayHelp,false);
+            withMods=Add(body,"Включить",374,300,246,49,()=>SetMods(true));
+            withoutMods=Add(body,"Отключить",628,300,246,49,()=>SetMods(false));
             string[] pages={"Ранчо","Моды","Настройки","Сохранения","Обновления"};
             for(int i=0;i<pages.Length;i++)
             {
@@ -115,24 +114,27 @@ internal static partial class Launcher
         [DllImport("dwmapi.dll")]
         static extern int DwmSetWindowAttribute(IntPtr window, int attribute, ref int value, int size);
 
-        static void SetWindowCorners(Form form)
-        {
-            // Desktop Window Manager draws and clips the outer corners on Windows 11.
-            if (Environment.OSVersion.Platform != PlatformID.Win32NT || Environment.OSVersion.Version.Major < 6) return;
-            const int cornerPreference = 33;
-            int round = 2;
-            DwmSetWindowAttribute(form.Handle, cornerPreference, ref round, sizeof(int));
-        }
-
         protected override void OnHandleCreated(EventArgs e)
         {
             base.OnHandleCreated(e);
-            SetWindowCorners(this);
-            using (var shape=Round(ClientSize.Width,ClientSize.Height,25))
+            // Use one clip so the painted background reaches the curve.
+            if (Environment.OSVersion.Version.Major >= 6)
             {
-                var old=Region;
-                Region=new Region(shape);
-                if(old!=null)old.Dispose();
+                const int cornerPreference = 33;
+                int round = 1;
+                DwmSetWindowAttribute(Handle, cornerPreference, ref round, sizeof(int));
+            }
+        }
+
+        protected override void OnSizeChanged(EventArgs e)
+        {
+            base.OnSizeChanged(e);
+            if (ClientSize.Width < 24 || ClientSize.Height < 24) return;
+            using (var shape = Round(ClientSize.Width, ClientSize.Height, 12))
+            {
+                var old = Region;
+                Region = new Region(shape);
+                if (old != null) old.Dispose();
             }
         }
 
@@ -209,7 +211,7 @@ internal static partial class Launcher
                     (int)(baseColor.G+(Over.G-baseColor.G)*amount),
                     (int)(baseColor.B+(Over.B-baseColor.B)*amount));
                 using(var fill=new SolidBrush(face))
-                using(var shape=Round(Width-5,Height-5,Chrome?(Height-5)/2:Math.Min(21,(Height-5)/2)))
+                using(var shape=Round(Width-(Chrome?4:5),Height-(Chrome?4:5),Chrome?(Height-4)/2:Math.Min(21,(Height-5)/2)))
                 {
                     g.TranslateTransform(2,2);
                     if(!Chrome && !nav && Normal==Pine && !down)
@@ -228,8 +230,22 @@ internal static partial class Launcher
                 var rect=new Rectangle(0,down?1:0,Width,Height);
                 if(nav)
                 {
-                    GameIcon(g,Text=="Ранчо"?1:Text=="Моды"?2:Text=="Настройки"?3:Text=="Сохранения"?4:5,43,Height/2,61);
-                    int inset=GameIcons.Get(1)==null?22:79; rect.X+=inset; rect.Width-=inset;
+                    GameIcon(g,Text=="Ранчо"?1:Text=="Моды"?2:Text=="Настройки"?3:Text=="Сохранения"?4:5,39,Height/2,48);
+                    int inset=GameIcons.Get(1)==null?22:70; rect.X+=inset; rect.Width-=inset;
+                }
+                if(Chrome)
+                {
+                    float x=Width/2f, y=Height/2f;
+                    using(var stroke=new Pen(ink,2.2f){StartCap=LineCap.Round,EndCap=LineCap.Round})
+                    {
+                        if(Text=="×")
+                        {
+                            g.DrawLine(stroke,x-5,y-5,x+5,y+5);
+                            g.DrawLine(stroke,x-5,y+5,x+5,y-5);
+                        }
+                        else g.DrawLine(stroke,x-5,y,x+5,y);
+                    }
+                    return;
                 }
                 TextRenderer.DrawText(g,Text,Font,rect,ink,(nav?TextFormatFlags.Left:TextFormatFlags.HorizontalCenter)|TextFormatFlags.VerticalCenter|TextFormatFlags.NoPrefix);
             }
@@ -251,7 +267,7 @@ internal static partial class Launcher
         {
             var button=new Key{Text=title,Normal=primary?Pine:bare?Sand:White,ForeColor=primary?White:Ink,
                 Over=primary?Color.FromArgb(229,68,124):Rule,Down=primary?Color.FromArgb(169,40,90):Rule,
-                Font=new Font("Segoe UI",h>50?21:bare?21:16,FontStyle.Bold,GraphicsUnit.Pixel),Cursor=Cursors.Hand};
+                Font=new Font("Segoe UI",h>50?19:18,FontStyle.Bold,GraphicsUnit.Pixel),Cursor=Cursors.Hand};
             button.SetBounds(x,y,w,h);
             c.Controls.Add(button);
             return button;
@@ -348,7 +364,7 @@ internal static partial class Launcher
             bool home=page==0;
             content.Visible=!home;
             play.Visible=home;
-            play.SetBounds(374,507,500,67);
+            play.SetBounds(374,520,500,51);
             help.Visible=withMods.Visible=withoutMods.Visible=home;
             ((Key)withMods).Normal=library.Safe?White:Ocean;
             ((Key)withoutMods).Normal=library.Safe?Ocean:White;
@@ -362,7 +378,7 @@ internal static partial class Launcher
             for (int i=0;i<navigation.Length;i++)
             {
                 var tab=(Key)navigation[i];
-                tab.SetBounds(30,161+i*71,286,71);
+                tab.SetBounds(30,161+i*65,276,55);
                 bool selected=i==section;
                 tab.Normal=selected?Ocean:Sand;
                 tab.Over=selected?Ocean:White;
