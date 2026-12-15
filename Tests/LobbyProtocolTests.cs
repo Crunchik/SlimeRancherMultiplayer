@@ -25,6 +25,7 @@ internal static class LobbyProtocolTests
         CheckRanchHandshake();
         CheckRecovery();
         CheckTeam();
+        ReplicationTests.Run();
     }
 
     private static void CheckDoorFrames()

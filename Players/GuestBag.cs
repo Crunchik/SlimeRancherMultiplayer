@@ -32,7 +32,6 @@ namespace SlimeRancherMultiplayer
         }
         internal void Reconnect() { lastRelease = 0; }
         private readonly Dictionary<Identifiable.Id, byte> counts = new Dictionary<Identifiable.Id, byte>();
-        private readonly HashSet<long> taken = new HashSet<long>();
         private uint revision, lastRelease;
         internal Identifiable.Id Changed;
         private static int Capacity
@@ -54,7 +53,7 @@ namespace SlimeRancherMultiplayer
         }
         internal bool Claim(long actor, Identifiable.Id id)
         {
-            if (!CanTake(id) || !taken.Add(actor)) return false;
+            if (actor < 2 || !CanTake(id)) return false;
             byte count;
             counts.TryGetValue(id, out count);
             counts[id] = (byte)(count + 1);

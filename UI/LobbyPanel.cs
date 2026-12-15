@@ -6,7 +6,7 @@ using UnityEngine;
 
 namespace SlimeRancherMultiplayer
 {
-    public sealed class LobbyPanel : MonoBehaviour
+    public sealed partial class LobbyPanel : MonoBehaviour
     {
         private static readonly ELobbyType[] LobbyTypes = {
             ELobbyType.k_ELobbyTypeFriendsOnly, ELobbyType.k_ELobbyTypePrivate, ELobbyType.k_ELobbyTypePublic
@@ -14,7 +14,7 @@ namespace SlimeRancherMultiplayer
 
         private SteamLobby service;
         private RanchSession ranch;
-        private Dictionary<CSteamID, string> friendsLobbies = new Dictionary<CSteamID, string>();
+        private Dictionary<CSteamID, LobbyMember> friendsLobbies = new Dictionary<CSteamID, LobbyMember>();
         private Vector2 friendsScroll;
         private Vector2 chatScroll;
         private string draft = "";
@@ -33,10 +33,9 @@ namespace SlimeRancherMultiplayer
         private Action menuAction;
         private readonly List<LobbyMember> roster = new List<LobbyMember>();
         private float refreshPeersAt;
-        private enum Page { Ranch, Players, Chat }
+        private enum Page { Ranch, Players, Chat, Settings, Invite }
         private Page page;
-        private string lastHeading;
-        private float statusChangedAt, pageChangedAt, openedAt;
+        private float pageChangedAt, openedAt;
         private Page lastPage;
         private bool reduceMotion;
         private int visibilityIndex;
@@ -52,7 +51,7 @@ namespace SlimeRancherMultiplayer
             "Mika   ·   Я у загона. Видишь курицу?", "Rin   ·   Да, сейчас поймаю!", "Mika   ·   Давай отнесём её в курятник."
         };
         private bool worldSmoke;
-        private bool resumeSmoke;
+        private bool resumeSmoke, stressTest;
         private bool worldSmokeStarted;
         private bool transportTestPassed;
         private string previewPath;
@@ -75,9 +74,10 @@ namespace SlimeRancherMultiplayer
             string[] args = Environment.GetCommandLineArgs();
             int pack = Array.IndexOf(args, "-srmp-pack");
             if (pack >= 0 && pack + 1 < args.Length && System.Text.RegularExpressions.Regex.IsMatch(args[pack+1], "^[A-F0-9]{16}$"))
-                LobbyProtocol.Marker = "srmp/12-" + args[pack+1];
+                LobbyProtocol.Marker = "srmp/13-" + args[pack+1];
             russified = PlayerPrefs.GetInt("SRMP.ru", Application.systemLanguage == SystemLanguage.Russian ? 1 : 0) != 0;
             reduceMotion = PlayerPrefs.GetInt("SRMP.reduceMotion", 0) != 0;
+            diagnostics=PlayerPrefs.GetInt("SRMP.stats",0)!=0;
             LobbyProtocol.TryReadLaunchLobby(args, out launchLobby);
             int preview = Array.IndexOf(args, "-srmp-ui-preview");
             smoke = (Application.isBatchMode || preview >= 0) && Array.IndexOf(args, "-srmp-smoke-lobbies") >= 0;
@@ -85,6 +85,7 @@ namespace SlimeRancherMultiplayer
             resumeSmoke = worldSmoke && Array.IndexOf(args, "-srmp-smoke-resume") >= 0;
             if (worldSmoke && preview >= 0 && preview + 1 < args.Length) previewPath = args[preview + 1];
             localPreview = previewPath != null && Array.IndexOf(args,"-srmp-local-preview") >= 0;
+            stressTest=localPreview && Array.IndexOf(args,"-srmp-load-test")>=0;
             if (smoke)
             {
                 Application.runInBackground = true;
@@ -100,7 +101,11 @@ namespace SlimeRancherMultiplayer
                 catch (Exception error) { EndSmoke(false, error.ToString()); }
                 return;
             }
-            if (Input.GetKeyDown(KeyCode.F8)) SetVisible(!visible);
+            if (Input.GetKeyDown(KeyCode.F8))
+            {
+                menuAction=null;
+                SetVisible(!visible);
+            }
             if (menuAction != null)
             {
                 Action apply = menuAction;
@@ -114,11 +119,18 @@ namespace SlimeRancherMultiplayer
                 RanchSession.MenuOpen = visible;
                 bool inLobby = service.InLobby;
                 ranch.Tick(inLobby);
+                UpdateFeedback();
                 // Returning from friend search should lead to the actual ranch, including a failed join.
                 bool joinable = inLobby && ranch.CanJoin;
                 if (inLobby != wasInLobby || (startedJoining && !service.Busy))
                 {
                     if (inLobby && !service.IsHost && !visible) SetVisible(true);
+                    ClearFaces();
+                    friends.Clear();
+                    friendsLobbies.Clear();
+                    invited.Clear();
+                    stats=null;
+                    nextStats=0;
                     page = Page.Ranch;
                     focusOnOpen = true;
                     pendingAction = null;
@@ -129,13 +141,18 @@ namespace SlimeRancherMultiplayer
                     draft = "";
                     refreshPeersAt = 0;
                 }
-                if (joinable && !wasJoinable && page == Page.Ranch) focusOnOpen = true;
+                if (joinable && !wasJoinable && page == Page.Ranch)
+                {
+                    focusOnOpen=true;
+                    if(!visible){notice=L("Ранчо открыто. Нажмите F8, чтобы войти.","The ranch is ready. Press F8 to join.");noticeUntil=Time.realtimeSinceStartup+5f;}
+                }
                 wasInLobby = inLobby;
                 wasJoinable = joinable;
                 if (visible && Time.realtimeSinceStartup >= refreshPeersAt)
                 {
                     roster.Clear();
                     roster.AddRange(service.DescribeMembers());
+                    CacheFaces();
                     refreshPeersAt = Time.realtimeSinceStartup + 0.6f;
                 }
                 return;
@@ -178,7 +195,7 @@ namespace SlimeRancherMultiplayer
                     previewFrame=Time.frameCount+22;
                 }
                 if (Time.frameCount < previewFrame) return;
-                if (previewStage < 5)
+                if (previewStage < 7)
                 {
                     if (previewStage == 3 && (!focusOrder.Contains("new") || !focusOrder.Contains("resume") || !focusOrder.Contains("invite")))
                         throw new Exception("missing host controls");
@@ -189,7 +206,7 @@ namespace SlimeRancherMultiplayer
                     previewFrame=Time.frameCount+8;
                     StartCoroutine(AfterPreviewFrame(()=> {
                         previewStage++;
-                        page=previewStage<3 ? (Page)previewStage : Page.Ranch;
+                        page=previewStage<3 ? (Page)previewStage : previewStage==5 ? Page.Settings : previewStage==6 ? Page.Invite : Page.Ranch;
                         focusOnOpen=true;
                     }));
                     return;
@@ -260,10 +277,12 @@ namespace SlimeRancherMultiplayer
             {
                 previewControlsValid &= focusOrder.Contains("new") && focusOrder.Contains("invite");
                 ScreenCapture.CaptureScreenshot(previewPath);
-                menuAction = () => { page = Page.Players; roster.AddRange(service.DescribeMembers()); };
+                menuAction = () => { page = Page.Players; roster.AddRange(service.DescribeMembers()); CacheFaces(); };
             }
             else if (previewStage == 1)
             {
+                CacheFaces();
+                Debug.Log("[SRMP SMOKE] cached Steam portraits="+faces.Count);
                 previewControlsValid &= roster.Count == 1 && roster[0].IsHost && roster[0].IsLocal;
                 menuAction = () => page = Page.Chat;
             }
@@ -341,6 +360,14 @@ namespace SlimeRancherMultiplayer
                 return;
             }
             if (Time.frameCount < testActorsAt) return;
+            if(stressTest)
+            {
+                Stress(scene);
+                return;
+            }
+#if SRMP_PAIR_TEST
+            if (PairProbe(scene)) return;
+#endif
             if (modelPreview != null)
             {
                 if (modelFrame == 0)
@@ -349,6 +376,7 @@ namespace SlimeRancherMultiplayer
                     var center = eye.position + eye.forward*3.4f;
                     Vector3 feet = center - Vector3.up + eye.right*0.22f;
                     TestMotion();
+                    if(localPreview && !resumeSmoke)TestFeeding(scene);
                     previewAvatar = new RemoteAvatar("Rancher");
                     modelTime = Time.realtimeSinceStartup;
                     previewPose = new WorldFrame { X=feet.x,Y=feet.y,Z=feet.z,Yaw=eye.eulerAngles.y+218,
@@ -478,6 +506,8 @@ namespace SlimeRancherMultiplayer
                 return;
             }
             GuestBag restoredBag;
+            if (resumeSmoke && (!GuestBag.All.TryGetValue(1,out restoredBag) || restoredBag.State(1,Identifiable.Id.HEN).Count!=1))
+                throw new Exception("saved guest inventory did not survive reload");
             if (GuestBag.All.TryGetValue(1,out restoredBag))
                 Debug.Log("[SRMP SMOKE] Restored test hen count="+restoredBag.State(1,Identifiable.Id.HEN).Count);
             var heldBag=new GuestBag();
@@ -487,6 +517,43 @@ namespace SlimeRancherMultiplayer
             EndSmoke(saved, saved ? (resumeSmoke ? "isolated save reopened" : "new world loaded") +
                 ", remote avatar created, host hen mirrored and pulled, coop and garden applied; isolated game saved" + (localPreview ? "; local test only" : "; Steam loopback passed")
                 : "isolated world save failed");
+        }
+
+        private readonly EntityMirrors stressMirrors=new EntityMirrors();
+        private int stressFrames,stressBytes,stressSlimes;
+        private float stressStart,stressNext;
+        private readonly System.Diagnostics.Stopwatch stressClock=new System.Diagnostics.Stopwatch();
+        private void Stress(SceneContext scene)
+        {
+            float now=Time.realtimeSinceStartup;
+            var center=scene.Player.transform.position;
+            if(stressStart==0)
+            {
+                var prefab=GameContext.Instance.LookupDirector.GetPrefab(Identifiable.Id.PINK_SLIME);
+                for(int i=0;i<100;i++)
+                {
+                    var p=center+new Vector3((i%10-5)*1.3f,4f,(i/10-5)*1.3f);
+                    SRBehaviour.InstantiateActor(prefab,scene.RegionRegistry.GetCurrentRegionSetId(),p,Quaternion.identity);
+                }
+                stressStart=now+1;
+                return;
+            }
+            if(now<stressStart)return;
+            stressFrames++;
+            if(now<stressNext)return;
+            stressNext=now+.075f;
+            stressClock.Start();
+            stressMirrors.BuildSnapshot(scene,45,2,center,packet=>{
+                stressBytes+=packet.Length;
+                EntityFrame frame;
+                if(!EntityFrame.TryDecode(packet,out frame))throw new Exception("stress decode");
+                foreach(var e in frame.Records)if(Identifiable.IsSlime((Identifiable.Id)e.Species))stressSlimes++;
+            });
+            stressClock.Stop();
+            float duration=now-stressStart;
+            if(duration<15)return;
+            EndSmoke(stressSlimes>=100,"100 spawned slimes, "+stressSlimes+" slime records, "+stressBytes+
+                " bytes, capture+codec "+stressClock.ElapsedMilliseconds+" ms over "+duration+" s, "+(stressFrames/duration)+" fps");
         }
 
         private void TestCoopWorld(SceneContext scene)
@@ -508,6 +575,7 @@ namespace SlimeRancherMultiplayer
                 if(loaded.GetComponentInChildren<SpriteRenderer>()!=null ||
                     loaded.transform.Find("SRMP 3D placeholder")!=null || loaded.GetComponentInChildren<MeshRenderer>()==null)
                     throw new Exception("Tabby did not use a game mesh");
+                Debug.Log("[SRMP SMOKE] tabby face change="+loaded.GetComponent<ReplicaResources>().SetExpression(15));
                 Destroy(loaded);
                 Debug.Log("[SRMP SMOKE] Tabby prefab built its 3D appearance; F8 cursor acquired and restored");
             }
@@ -589,6 +657,14 @@ namespace SlimeRancherMultiplayer
             TeamFrame copy;
             if(!TeamFrame.TryDecode(RanchSession.Team(scene,1).Encode(),false,out copy) || (copy.Owned&(1u<<6))==0)
                 throw new Exception("guest upgrade missing");
+            var original=copy;
+            copy.Maps^=2;
+            copy.Keys++;
+            copy.Weather=(byte)(1-copy.Weather);
+            RanchSession.ApplyTeam(scene,copy);
+            if(!RanchSession.Team(scene,1).SameWorld(copy))throw new Exception("guest environment mismatch");
+            RanchSession.ApplyTeam(scene,original);
+            Debug.Log("[SRMP SMOKE] keys, maps and weather applied and restored");
             var bag=new GuestBag();
             for(int i=0;i<30;i++)if(!bag.Claim(700+i,Identifiable.Id.HEN))throw new Exception("upgraded capacity");
             if(bag.Claim(730,Identifiable.Id.HEN))throw new Exception("overfilled bag");
@@ -621,6 +697,30 @@ namespace SlimeRancherMultiplayer
             track.Sample(2.52f,out p,out q);
             if (p.z!=18f) throw new Exception("teleport did not reset the track");
             Debug.Log("[SRMP SMOKE] burst, wrapped clock, yaw, packet loss and teleport passed");
+        }
+
+        private void TestFeeding(SceneContext scene)
+        {
+            var carrot=Identifiable.Id.CARROT_VEGGIE;
+            var plort=Identifiable.Id.PINK_PLORT;
+            var eat=testSlime.GetComponent<SlimeEat>();
+            var meals=eat.GetEatMapById(carrot);
+            if(meals==null || meals.Count==0)throw new Exception("missing pink slime diet");
+            var point=testSlime.transform.position;
+            var food=SRBehaviour.InstantiateActor(GameContext.Instance.LookupDirector.GetPrefab(carrot),
+                scene.RegionRegistry.GetCurrentRegionSetId(),point+Vector3.up,Quaternion.identity);
+            var prior=new HashSet<long>(scene.GameModel.AllActors().Keys);
+            HarmonyLib.AccessTools.Method(typeof(SlimeEat),"EatAndProduce").Invoke(eat,new object[]{food,meals[0],false,true,false});
+            bool produced=false;
+            var stream=new EntityMirrors();
+            stream.BuildSnapshot(scene,22,32,point,packet=>{
+                EntityFrame frame;
+                if(!EntityFrame.TryDecode(packet,out frame))throw new Exception("bad meal packet");
+                foreach(var e in frame.Records)
+                    if(e.Species==(short)plort && !prior.Contains(e.Id))produced=true;
+            },true);
+            if(!produced)throw new Exception("meal produced no replicated pink plort");
+            Debug.Log("[SRMP SMOKE] host feed produced a new pink plort in guest snapshot");
         }
 
         private static bool TestHenSnapshot(GameObject hen)
@@ -659,6 +759,10 @@ namespace SlimeRancherMultiplayer
             var ammo = scene.PlayerState.Ammo;
             bool caught = EntityMirrors.Pull(scene,actor,position+Vector3.up*(1f-1.1f),bag);
             if (!caught) return false;
+            var otherBag=new GuestBag();
+            if(EntityMirrors.Pull(scene,actor,position+Vector3.up*(1f-1.1f),otherBag) || otherBag.Changed!=Identifiable.Id.NONE)
+                throw new Exception("two inventories claimed one hen");
+            Debug.Log("[SRMP SMOKE] simultaneous capture rejected for second bag");
             WorldFrame update;
             var capture = bag.State(1,Identifiable.Id.HEN);
             capture.Actor=actor;
@@ -731,36 +835,45 @@ namespace SlimeRancherMultiplayer
 
         private void OnGUI()
         {
-            if (!visible) return;
+            if (!visible && !HasFeedback) return;
             if (theme == null) theme = new PanelTheme();
+            if (!visible) { DrawFeedback(); return; }
             ReadMenuKeys();
             if (!visible) return;
             focusOrder.Clear();
             GUI.depth = -1000;
-            const float width=612, height=456;
+            const float width=650, height=516;
             Rect safe = Screen.safeArea;
             if (safe.width < 1 || safe.height < 1) safe = new Rect(0, 0, Screen.width, Screen.height);
             float scale = Mathf.Min(1.40f, (safe.width - 22) / width, (safe.height - 22) / height);
             if (scale <= 0) return;
+            float elapsed = Time.realtimeSinceStartup - openedAt;
+            float appear = reduceMotion || smoke || elapsed >= .22f ? 1f : StatusEase(elapsed/.22f);
             Matrix4x4 original = GUI.matrix;
             if (Event.current.type==EventType.Repaint)
             {
                 Color prior=GUI.color;
-                GUI.color=new Color(.09f,.055f,.085f,Levels.isMainMenu()?.61f:.28f);
+                GUI.color=new Color(.06f,.15f,.21f,(Levels.isMainMenu()?.47f:.28f)*appear);
                 GUI.DrawTexture(new Rect(0,0,Screen.width,Screen.height),Texture2D.whiteTexture);
                 GUI.color=prior;
             }
-            float elapsed = Time.realtimeSinceStartup - openedAt;
-            float slide = reduceMotion || smoke || elapsed >= .19f ? 0f : 24f*(1f-StatusEase(elapsed/.19f));
-            GUI.matrix = Matrix4x4.TRS(new Vector3(safe.center.x - width * scale / 2 + slide * scale,
-                Screen.height - safe.center.y - height * scale / 2), Quaternion.identity, new Vector3(scale, scale, 1));
-            GUI.Box(new Rect(0, 0, width, height), GUIContent.none, theme.Shell);
-            GUI.Box(new Rect(8,8,212,440), GUIContent.none, theme.Sheet);
+            scale*=.94f+.06f*appear;
+            GUI.matrix = Matrix4x4.TRS(new Vector3(safe.center.x-width*scale/2,
+                Screen.height-safe.center.y-height*scale/2+(1f-appear)*17*scale),Quaternion.identity,new Vector3(scale,scale,1));
+            GUI.Box(new Rect(0,0,width,height),GUIContent.none,theme.Shell);
+            GUI.Box(new Rect(14,66,218,428),GUIContent.none,theme.Sheet);
+            GUI.Box(new Rect(240,66,396,428),GUIContent.none,theme.Sheet);
             DrawHeader();
             DrawNavigation();
-            GUILayout.BeginArea(new Rect(244,24,344,408));
+            if(lastPage!=page){lastPage=page;pageChangedAt=Time.realtimeSinceStartup;pendingAction=null;}
+            float t=Time.realtimeSinceStartup-pageChangedAt;
+            float reveal=reduceMotion||smoke||t>=.17f?1f:StatusEase(t/.17f);
+            Color tint=GUI.color;
+            GUI.color=new Color(1,1,1,.45f+.55f*reveal);
+            GUILayout.BeginArea(new Rect(266+10*(1-reveal),82,344,396));
             DrawRanchMenu();
             GUILayout.EndArea();
+            GUI.color=tint;
             DrawFooter();
             GUI.matrix = original;
             if (focusOnOpen && Event.current.type == EventType.Repaint && focusOrder.Count > 0)
@@ -829,63 +942,44 @@ namespace SlimeRancherMultiplayer
 
         private void DrawHeader()
         {
-            GUI.Label(new Rect(28,26,184,32),L("Игра с друзьями","Multiplayer"),theme.RailTitle);
-            GUILayout.BeginArea(new Rect(24,381,180,52));
-            if (DrawButton("close", L("Закрыть    F8","Close    F8"),theme.Secondary,GUILayout.Width(180),GUILayout.Height(44)))
+            theme.Icon(new Rect(17,5,60,55),"iconSlimePink");
+            GUI.Label(new Rect(82,9,425,48),L("Игра с друзьями","Multiplayer"),theme.RailTitle);
+            GUILayout.BeginArea(new Rect(605,0,42,50));
+            if (DrawButton("close","×",theme.Close,GUILayout.Height(42)))
                 menuAction=()=>SetVisible(false);
             GUILayout.EndArea();
-            bool online = service != null && service.InLobby;
-            var prior = GUI.color;
-            Color dot = service!=null && (!online || (ranch.IsSynchronized && !ranch.Refreshing)) ? PanelTheme.Ready : PanelTheme.Waiting;
-            if (!reduceMotion && statusChangedAt > 0)
-                dot.a = Mathf.Lerp(.35f, 1, StatusEase(Mathf.Clamp01((Time.realtimeSinceStartup-statusChangedAt)/.18f)));
-            GUI.color = dot;
-            GUI.DrawTexture(new Rect(32,66,9,9), theme.Dot);
-            GUI.color = prior;
-            string role = !online ? (service == null ? L("Ожидание Steam", "Waiting for Steam") : L("Steam подключён","Steam connected"))
-                : (service.IsHost ? L("Хост","Host") : L("Гость","Guest")) + "   /   " + service.MemberCount + " " + L("из","of") + " " + service.Capacity;
-            if (PreviewMembers || (localPreview && previewStage>=3)) role = L("Пример  ·  2 из 2","Preview  ·  2 of 2");
-            if(online && ranch.Refreshing)role=L("Обновление мира","Refreshing world");
-            GUI.Label(new Rect(48,56,164,28),role,theme.StatusText);
+            bool online=service!=null && service.InLobby;
+            string role=service==null ? L("Steam недоступен","Steam offline") : !online ? "Steam" :
+                (service.IsHost?L("Хост","Host"):L("Гость","Guest"))+"   "+service.MemberCount+" / "+service.Capacity;
+            if (localPreview)role=previewStage==0?"Steam":L("Пример   2 / 2","Preview   2 / 2");
+            if(online && ranch.Refreshing)role=L("Обновление…","Refreshing…");
+            GUI.Label(new Rect(565,8,38,32),"F8",theme.Section);
+            Color prior=GUI.color;
+            GUI.color=service==null && !localPreview?PanelTheme.Waiting:PanelTheme.Ready;
+            GUI.DrawTexture(new Rect(34,93,10,10),theme.Dot);
+            GUI.color=prior;
+            GUI.Label(new Rect(52,80,172,34),role,theme.StatusText);
         }
 
         private void DrawNavigation()
         {
-            GUILayout.BeginArea(new Rect(24,112,180,162));
+            GUILayout.BeginArea(new Rect(24,123,198,266));
             DrawTab(Page.Ranch,L("Ранчо","Ranch"));
-            GUILayout.Space(4);
             DrawTab(Page.Players,L("Игроки","Players"));
-            GUILayout.Space(4);
             DrawTab(Page.Chat,L("Чат","Chat"));
+            DrawTab(Page.Settings,L("Настройки","Settings"));
             GUILayout.EndArea();
         }
 
         private void DrawFooter()
         {
             if(ranch!=null && ranch.IsRunning)
-                GUI.Label(new Rect(28,276,180,44),L("Время идёт, пока открыто меню","Time runs while menus are open"),theme.StatusText);
-            GUILayout.BeginArea(new Rect(24,332,180,44));
-            GUILayout.BeginHorizontal();
-            if(DrawButton("motion",reduceMotion?L("Без анимации","Motion off"):L("С анимацией","Motion on"),theme.Tool,GUILayout.Width(128),GUILayout.Height(36)))
-                menuAction=ToggleMotion;
-            GUILayout.Space(4);
-            if(DrawButton("language",russified?"EN":"RU",theme.Tool,GUILayout.Width(48),GUILayout.Height(36)))
-                menuAction=()=>{russified=!russified;PlayerPrefs.SetInt("SRMP.ru",russified?1:0);};
-            GUILayout.EndHorizontal();
-            GUILayout.EndArea();
+                GUI.Label(new Rect(34,397,178,70),L("Время идёт, пока открыто меню","Time runs while menus are open"),theme.StatusText);
+            else theme.Icon(new Rect(86,394,74,75),"iconSlimeTabby");
         }
 
         private void DrawRanchMenu()
         {
-            if (lastPage != page)
-            {
-                lastPage = page;
-                pageChangedAt = Time.realtimeSinceStartup;
-                pendingAction = null;
-            }
-            float elapsed = Time.realtimeSinceStartup - pageChangedAt;
-            float offset = reduceMotion || elapsed >= .16f || smoke ? 0f : 6f*(1f-StatusEase(elapsed/.16f));
-            GUILayout.Space(2 + offset);
             if (localPreview && page==Page.Ranch && previewStage>=3)
             {
                 bool host = previewStage==3;
@@ -897,12 +991,19 @@ namespace SlimeRancherMultiplayer
             }
             else if (page == Page.Ranch) { DrawHero(); DrawActions(); }
             else if (page == Page.Players) DrawPlayers();
+            else if(page==Page.Settings)DrawSettings();
+            else if(page==Page.Invite)DrawInvites();
             else DrawChat();
         }
 
         private void DrawTab(Page destination, string label)
         {
-            if (!RailButton("page-" + destination, label, page == destination)) return;
+            bool pressed=RailButton("page-"+destination,label,page==destination || (destination==Page.Players && page==Page.Invite));
+            Rect row=GUILayoutUtility.GetLastRect();
+            if(Event.current.type==EventType.Repaint)
+                theme.Icon(new Rect(row.x+9,row.y+6,44,44),destination==Page.Ranch?"iconZoneRanch":
+                    destination==Page.Chat?"iconMailPedia":destination==Page.Settings?"iconDrone":"iconPartnerPedia");
+            if (!pressed) return;
             menuAction = () =>
             {
                 if (destination == Page.Players && service != null && !service.InLobby)
@@ -937,14 +1038,10 @@ namespace SlimeRancherMultiplayer
                 : service.IsHost ? L("После загрузки ранчо друзья смогут войти", "Friends can join once the ranch loads")
                 : !service.Transport.HasConnectedPeers ? L("Вы уже в лобби. Steam устанавливает соединение с хостом.", "You are in the lobby. Steam is connecting to the host.")
                 : L("Кнопка входа появится после загрузки ранчо.", "Join becomes available after the ranch loads."))
+                : localPreview ? L("Создайте лобби или найдите друга в Steam.","Create a lobby or find a Steam friend.")
                 : service == null ? L("Войдите в Steam. Если лобби недоступно, перезапустите игру через лаунчер.", "Sign in to Steam. If lobbies stay unavailable, restart the game from the launcher.")
                 : service.Status != null && (service.Status.StartsWith("Steam ready", StringComparison.Ordinal) || service.Status.StartsWith("Left lobby", StringComparison.Ordinal))
                     ? L("Создайте лобби или найдите друга в Steam", "Create a lobby or find a Steam friend") : TranslateStatus(service.Status);
-            if (title != lastHeading)
-            {
-                if (lastHeading != null && Event.current.type == EventType.Repaint) statusChangedAt = Time.realtimeSinceStartup;
-                if (Event.current.type == EventType.Repaint) lastHeading = title;
-            }
             GUILayout.Label(title, theme.HeroTitle);
             GUILayout.Label(detail, theme.Small, GUILayout.Height(46));
             GUILayout.Space(10);
@@ -967,7 +1064,7 @@ namespace SlimeRancherMultiplayer
 
         private void DrawActions()
         {
-            if (service != null && service.Busy) return;
+            if (service != null && service.Busy) { DrawWaiting(); return; }
             if (service == null || !service.InLobby)
             {
                 GUILayout.Label(L("Кто может войти", "Who can join"), theme.Section);
@@ -982,7 +1079,7 @@ namespace SlimeRancherMultiplayer
                 GUILayout.EndHorizontal();
                 GUILayout.Space(17);
                 GUILayout.BeginHorizontal();
-                GUILayout.Label(L("Лимит игроков", "Player limit"), theme.Section, GUILayout.Height(34));
+                GUILayout.Label(L("Игроков", "Player limit"), theme.Section, GUILayout.Width(150),GUILayout.Height(34));
                 GUILayout.FlexibleSpace();
                 if (Button("capacity-minus", "−", false, GUILayout.Width(43))) capacity = Mathf.Max(2, capacity - 1);
                 GUILayout.Space(7);
@@ -991,7 +1088,7 @@ namespace SlimeRancherMultiplayer
                 GUILayout.EndHorizontal();
                 GUILayout.FlexibleSpace();
                 bool previous = GUI.enabled;
-                GUI.enabled = previous && service != null;
+                GUI.enabled = previous && (service != null || localPreview);
                 if (Button("create", L("Создать лобби", "Create lobby"), true, GUILayout.Height(46)) && service != null) menuAction = () => service.Create(LobbyTypes[visibilityIndex], capacity);
                 GUILayout.Space(6);
                 if (Button("friends", L("Найти лобби друга", "Find a friend's lobby"), false, GUILayout.Height(46)) && service != null)
@@ -1000,7 +1097,7 @@ namespace SlimeRancherMultiplayer
                 return;
             }
 
-            if (!ranch.CanJoin && !string.IsNullOrEmpty(service.Transport.LastState))
+            if (!ranch.CanHost && !ranch.CanJoin && !string.IsNullOrEmpty(service.Transport.LastState))
             {
                 string state = service.Transport.LastState.StartsWith("P2P listener ready", StringComparison.Ordinal)
                     ? L("Steam принимает подключения", "Steam is accepting connections") : TranslateStatus(service.Transport.LastState);
@@ -1030,7 +1127,7 @@ namespace SlimeRancherMultiplayer
                 GUILayout.Label(L("Можно пообщаться в чате, пока ранчо загружается.", "Chat with friends while the ranch loads."), theme.Body);
             GUILayout.FlexibleSpace();
             GUILayout.BeginHorizontal();
-            if (Button("invite", L("Пригласить", "Invite"), !canHost && !canJoin, GUILayout.Height(40)) && service!=null) menuAction = service.Invite;
+            if (Button("invite", L("Пригласить", "Invite"), !canHost && !canJoin, GUILayout.Height(40)) && service!=null) menuAction = OpenInvites;
             GUILayout.Space(12);
             if (Button("leave", L("Выйти из лобби", "Leave lobby"), false, GUILayout.Height(40)) && service!=null) menuAction = () => { ranch.Stop(); service.Leave(); };
             GUILayout.EndHorizontal();
@@ -1049,17 +1146,23 @@ namespace SlimeRancherMultiplayer
                 GUILayout.Label(L("Откройте лобби друга или примите приглашение в Steam.", "Select a friend’s lobby or accept an invitation in Steam."), theme.Small);
                 GUILayout.Space(8);
                 if (service == null) { DrawDisconnected(); return; }
-                friendsScroll = GUILayout.BeginScrollView(friendsScroll, GUILayout.Height(175));
+                friendsScroll = GUILayout.BeginScrollView(friendsScroll, GUILayout.Height(218));
                 if (friendsLobbies.Count == 0) GUILayout.Label(L("Лобби друзей не загружены или их пока нет.", "No friends’ lobbies are listed."), theme.Body);
                 foreach (var friend in friendsLobbies)
                 {
                     CSteamID id = friend.Key;
-                    if (Button("friend-" + id, friend.Value, false, GUILayout.Height(44)))
+                    GUILayout.BeginHorizontal(theme.Card);
+                    DrawFace(friend.Value.Id,false);
+                    GUILayout.Space(8);
+                    GUILayout.Label(ShortName(friend.Value.Name,138),theme.Section,GUILayout.Width(142),GUILayout.Height(46));
+                    if (Button("friend-" + id, L("Войти","Join"), true,GUILayout.Width(94),GUILayout.Height(44)))
                         menuAction = () => { startedJoining=true; page=Page.Ranch; service.Join(id); };
+                    GUILayout.EndHorizontal();
+                    GUILayout.Space(6);
                 }
                 GUILayout.EndScrollView();
                 GUILayout.FlexibleSpace();
-                if (Button("refresh", L("Обновить список", "Refresh list"), false)) menuAction = () => friendsLobbies = SteamLobby.FindFriendsLobbies();
+                if (Button("refresh", L("Обновить список", "Refresh list"), false,GUILayout.Height(46))) menuAction = () => friendsLobbies = SteamLobby.FindFriendsLobbies();
                 return;
             }
 
@@ -1071,18 +1174,21 @@ namespace SlimeRancherMultiplayer
             foreach (LobbyMember member in roster)
             {
                 GUILayout.BeginHorizontal(theme.Card);
-                float nameHeight=theme.Section.CalcHeight(new GUIContent(member.Name),122);
-                GUILayout.Label(member.Name, theme.Section, GUILayout.Width(126),GUILayout.Height(Mathf.Ceil(nameHeight)+2));
-                GUILayout.Label(member.IsLocal ? L("Вы", "You") : " ", theme.Small, GUILayout.Width(30));
-                GUILayout.Label(member.IsHost ? L("Хост", "Host") : L("Гость", "Guest"), theme.Small, GUILayout.Width(54));
-                GUILayout.Label(member.Ping.HasValue ? member.Ping.Value + L(" мс", " ms") : "—", theme.Small, GUILayout.Width(65));
+                DrawFace(member.Id,member.IsHost);
+                GUILayout.Space(10);
+                GUILayout.BeginVertical(GUILayout.Width(162));
+                GUILayout.Label(ShortName(member.Name,160),theme.Section,GUILayout.Height(25));
+                GUILayout.Label((member.IsHost?L("Хост","Host"):L("Гость","Guest"))+(member.IsLocal?L("  ·  Вы","  ·  You"):""),theme.Small,GUILayout.Height(22));
+                GUILayout.EndVertical();
+                GUILayout.FlexibleSpace();
+                GUILayout.Label(member.Ping.HasValue ? member.Ping.Value + L(" мс", " ms") : "—", theme.Small, GUILayout.Width(64),GUILayout.Height(46));
                 GUILayout.EndHorizontal();
                 GUILayout.Space(9);
             }
             GUILayout.EndScrollView();
             GUILayout.FlexibleSpace();
-            if (Button("team-invite",L("Пригласить через Steam","Invite through Steam"),true,GUILayout.Height(48)) && service!=null)
-                menuAction=service.Invite;
+            if (Button("team-invite",L("Пригласить друга","Invite a friend"),true,GUILayout.Height(48)) && service!=null)
+                menuAction=OpenInvites;
         }
 
         private void DrawDisconnected()
@@ -1179,24 +1285,38 @@ namespace SlimeRancherMultiplayer
 
         private bool RailButton(string key, string label, bool selected)
         {
-            return DrawButton(key, label, selected ? theme.RailActive : theme.RailButton, GUILayout.Height(44), GUILayout.Width(180));
+            var style=selected?theme.RailActive:theme.RailButton;
+            TextAnchor before=style.alignment;
+            int left=style.padding.left;
+            style.alignment=TextAnchor.MiddleLeft;
+            style.padding.left=60;
+            bool hit=DrawButton(key,label,style,GUILayout.Height(56),GUILayout.Width(198));
+            style.alignment=before;
+            style.padding.left=left;
+            return hit;
         }
 
         private bool DrawButton(string key, string label, GUIStyle style, params GUILayoutOption[] options)
         {
             if (GUI.enabled) focusOrder.Add(key);
             GUI.SetNextControlName(key);
+            var focused=style.focused.background;
+            if(!keyboardFocus)style.focused.background=style.normal.background;
             bool clicked = GUILayout.Button(label, style, options);
+            style.focused.background=focused;
             if (!GUI.enabled || pendingAction != key) return clicked;
             pendingAction = null;
             return true;
         }
 
+        private bool keyboardFocus;
         private void ReadMenuKeys()
         {
             Event current = Event.current;
+            if(current.type==EventType.MouseDown)keyboardFocus=false;
             if (current.type != EventType.KeyDown) return;
-            if (current.keyCode == KeyCode.Escape) { SetVisible(false); current.Use(); return; }
+            keyboardFocus=true;
+            if (current.keyCode == KeyCode.Escape) { if(page==Page.Invite)menuAction=()=>page=Page.Players;else SetVisible(false); current.Use(); return; }
             if (focusOrder.Count == 0) return;
             string focused = GUI.GetNameOfFocusedControl();
             if (current.keyCode == KeyCode.Tab)
@@ -1217,6 +1337,7 @@ namespace SlimeRancherMultiplayer
         private void OnDestroy()
         {
             if (visible) SetVisible(false);
+            ClearFaces();
             if (theme != null) theme.Dispose();
             DisposeSteam();
         }

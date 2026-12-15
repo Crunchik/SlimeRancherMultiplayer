@@ -26,6 +26,16 @@ namespace SlimeRancherMultiplayer
         private bool hadConnection;
         private readonly HashSet<ulong> pendingBaselines = new HashSet<ulong>();
         private readonly Dictionary<ulong, float> refreshAllowedAt = new Dictionary<ulong, float>();
+        private readonly HashSet<ulong> unsentBags=new HashSet<ulong>();
+        private float retryBagsAt;
+        private void SendInventory(ulong player)
+        {
+            bool complete=true;
+            foreach(var state in bags[player].Snapshot(session))
+                if(!transport.SendWorldTo(player,state)){complete=false;break;}
+            if(complete)unsentBags.Remove(player);
+            else unsentBags.Add(player);
+        }
         private float nextCurrencyRefresh;
         internal bool Refreshing { get { return !transport.IsListening && link.Refreshing(Time.realtimeSinceStartup); } }
         private int lastRegion=-1;
@@ -35,13 +45,29 @@ namespace SlimeRancherMultiplayer
         private float nextPull;
         private float nextPlots;
         private float nextPlotRefresh;
-        private float nextWorldState;
+        private float nextWorldState, nextDoorRefresh;
         private float nextPendingFlush;
         private float nextReady;
         private uint sequence;
         private int lastCurrency = -1;
         private Vector3 lastPlayerPos;
-        private float lastPoseSentAt;
+        private float lastPoseSentAt, poseHeartbeat;
+        private WorldFrame sentPose;
+        private readonly Dictionary<ulong,PoseWindow> loss = new Dictionary<ulong,PoseWindow>();
+        internal string PacketLoss()
+        {
+            int n=0,missed=0;
+            foreach(var stream in loss.Values) { n+=stream.Samples; missed+=stream.Missing; }
+            return n<2 ? "—" : (100f*missed/n).ToString("0.#")+"%";
+        }
+        internal int SyncErrors { get; private set; }
+        internal void Resync()
+        {
+            if (!IsRunning || transport.IsListening) return;
+            link.LoseBaseline();
+            nextReady = 0;
+            Status = "Receiving ranch state / Получаем состояние ранчо";
+        }
 
         internal string Status { get; private set; }
         internal bool IsLoading { get { return awaitingScene; } }
@@ -106,6 +132,7 @@ namespace SlimeRancherMultiplayer
             bags.Clear();
             plots.Reset();
             doors.Reset();
+            SyncErrors=0;
             active=this;
             awards=unsent=0;
             receivedAwards=false;
@@ -122,7 +149,7 @@ namespace SlimeRancherMultiplayer
             nextPull = 0;
             nextPlots = 0;
             nextPlotRefresh = 0;
-            nextWorldState = nextCurrencyRefresh = 0;
+            nextDoorRefresh=nextWorldState = nextCurrencyRefresh = 0;
             nextPendingFlush = 0;
             nextReady = 0;
             link.LoseBaseline();
@@ -182,19 +209,32 @@ namespace SlimeRancherMultiplayer
             }
             lastRegion=region;
             TickTeam(scene,now,host);
-            if (!host && !link.IsSynchronized && connected && now >= nextReady)
+            if(host && unsentBags.Count!=0 && now>=retryBagsAt)
+            {
+                retryBagsAt=now+.8f;
+                foreach(ulong id in new List<ulong>(unsentBags))SendInventory(id);
+            }
+            RemoteAvatar hostAvatar;
+            bool separateWorld=!host && avatars.TryGetValue(transport.OwnerId,out hostAvatar) && !hostAvatar.Here;
+            if(separateWorld && (entities.HasSnapshot || link.IsSynchronized))
+            {
+                entities.Clear();
+                link.LoseBaseline();
+                nextReady=0;
+            }
+            if (!host && !separateWorld && !link.IsSynchronized && connected && now >= nextReady)
             {
                 transport.SendWorld(new WorldFrame { Kind = WorldMessage.Ready, Session = session });
                 nextReady = now + 1.2f;
             }
-            if (transport.IsListening && now >= nextOffer)
+            if (transport.IsListening && connected && now >= nextOffer)
             {
                 transport.SendWorld(new WorldFrame { Kind = WorldMessage.Offer, Session = session });
                 transport.SendWorld(new WorldFrame { Kind = WorldMessage.Clock, Session = session,
                     WorldTime = scene.TimeDirector.WorldTime() });
                 nextOffer = now + 1.5f;
             }
-            if (now >= nextPose)
+            if (connected && now >= nextPose)
             {
                 Transform player = scene.Player.transform;
                 Vector3 position = player.position;
@@ -203,11 +243,18 @@ namespace SlimeRancherMultiplayer
                 lastPoseSentAt = now;
                 sbyte pitch = MeasurePitch();
                 byte flags = MeasurePoseFlags(scene.Player);
-                transport.SendWorld(new WorldFrame { Kind = WorldMessage.Pose, Session = session,
+                var pose = new WorldFrame { Kind = WorldMessage.Pose, Session = session,
                     Player = transport.IsListening ? SteamUser.GetSteamID().m_SteamID : 0,
-                    Sequence = ++sequence, Stamp = (uint)(now * 1000f), X = position.x, Y = position.y, Z = position.z,
+                    Stamp = (uint)(now * 1000f), X = position.x, Y = position.y, Z = position.z,
                     Yaw = player.eulerAngles.y, VX = velocity.x, VY = velocity.y, VZ = velocity.z,
-                    Region=(byte)scene.RegionRegistry.GetCurrentRegionSetId(), Pitch = pitch, Flags = flags });
+                    Region=(byte)scene.RegionRegistry.GetCurrentRegionSetId(), Pitch = pitch, Flags = flags };
+                if (connected && (now >= poseHeartbeat || !WorldFrame.SamePose(sentPose,pose)))
+                {
+                    pose.Sequence=++sequence;
+                    sentPose=pose;
+                    poseHeartbeat=now+((flags & (PoseFlags.Vacuuming|PoseFlags.Shooting))!=0?.10f:.25f);
+                    transport.SendWorld(pose);
+                }
                 nextPose = now + 0.04f;
             }
 
@@ -225,6 +272,7 @@ namespace SlimeRancherMultiplayer
             {
                 avatars[id].Remove();
                 avatars.Remove(id);
+                loss.Remove(id);
             }
             if (transport.IsListening && now >= nextEntities)
             {
@@ -248,15 +296,17 @@ namespace SlimeRancherMultiplayer
             {
                 entities.Tick(scene);
                 if (connected && entities.HasSnapshot && link.RequestRefresh(now))
+                {
+                    SyncErrors++;
                     transport.SendWorld(new WorldFrame { Kind = WorldMessage.Refresh, Session = session });
+                }
                 if (now >= nextPendingFlush)
                 {
                     plots.FlushPending(scene);
                     doors.FlushPending(scene);
                     nextPendingFlush = now + 0.5f;
                 }
-                RemoteAvatar owner;
-                if(!link.IsSynchronized && avatars.TryGetValue(transport.OwnerId,out owner) && !owner.Here)
+                if(separateWorld)
                     Status="Return to the same world region as the host / Вернитесь в тот же мир, что и хост";
                 if (link.IsSynchronized && !entities.HasSnapshot)
                 {
@@ -273,7 +323,9 @@ namespace SlimeRancherMultiplayer
             }
             if (transport.IsListening && avatars.Count > 0 && now >= nextWorldState)
             {
-                doors.SendChanged(scene, transport, session);
+                bool refreshDoors=now>=nextDoorRefresh;
+                doors.SendChanged(scene, transport, session, refreshDoors);
+                if(refreshDoors)nextDoorRefresh=now+15f;
                 int currency = scene.PlayerState != null ? scene.PlayerState.GetCurrency() : -1;
                 if (currency >= 0 && (currency != lastCurrency || now >= nextCurrencyRefresh))
                 {
@@ -376,6 +428,10 @@ namespace SlimeRancherMultiplayer
             {
                 if (host)
                 {
+                    float nowReady=Time.realtimeSinceStartup;
+                    float allowed;
+                    if(refreshAllowedAt.TryGetValue(sender,out allowed) && nowReady<allowed)return;
+                    refreshAllowedAt[sender]=nowReady+.75f;
                     if (!bags.ContainsKey(sender)) bags.Add(sender, new GuestBag());
                     pendingBaselines.Add(sender);
                     transport.SendWorldTo(sender, new WorldFrame { Kind = WorldMessage.Clock, Session = session,
@@ -387,7 +443,7 @@ namespace SlimeRancherMultiplayer
                         transport.SendWorldTo(sender, new WorldFrame { Kind = WorldMessage.Currency, Session = session, Currency = currency });
                     }
                     transport.SendTeam(Team(scene,session),sender);
-                    foreach (var state in bags[sender].Snapshot(session)) transport.SendWorldTo(sender, state);
+                    SendInventory(sender);
                     plots.SendAllTo(scene, transport, sender, session);
                     doors.SendAllTo(scene, transport, sender, session);
                     nextEntities = 0;
@@ -421,7 +477,12 @@ namespace SlimeRancherMultiplayer
                 {
                     inventoryRevision = frame.Sequence;
                     if (!GuestBag.Apply(scene.PlayerState.Ammo, frame))
+                    {
+                        SyncErrors++;
+                        // Retry from the host's ordered snapshot, including cleared slots.
+                        if (link.IsSynchronized) Resync();
                         Status = "Tank unavailable / Нет места в вакпаке";
+                    }
                     else if (frame.Actor != 0) entities.Collect(frame.Actor,scene);
                 }
                 return;
@@ -448,16 +509,20 @@ namespace SlimeRancherMultiplayer
                 {
                     var update = bag.State(session,bag.Changed);
                     if (frame.Kind == WorldMessage.Pull) update.Actor=frame.Actor;
-                    transport.SendWorldTo(sender,update);
+                    if(!transport.SendWorldTo(sender,update))unsentBags.Add(sender);
                 }
                 if (acted) nextEntities = 0;
                 return;
             }
-            if (host && frame.Player != 0) return;
+            if (frame.Kind!=WorldMessage.Pose || (host && frame.Player != 0)) return;
             if (host) frame.Player = sender;
             if (frame.Player == 0 || frame.Player == SteamUser.GetSteamID().m_SteamID) return;
 
             float now = Time.realtimeSinceStartup;
+            PoseWindow window;
+            if (!loss.TryGetValue(frame.Player,out window) && avatars.Count<7)
+                loss.Add(frame.Player,window=new PoseWindow());
+            if (window!=null) window.Record(frame.Sequence);
             RemoteAvatar avatar;
             if (!avatars.TryGetValue(frame.Player, out avatar))
             {
@@ -501,6 +566,7 @@ namespace SlimeRancherMultiplayer
         {
             if (session != 0 && transport.IsListening)
                 transport.SendWorld(new WorldFrame { Kind = WorldMessage.Stop, Session = session });
+            poseHeartbeat=0;
             inventoryRevision = releaseSequence = 0;
             if(active==this)active=null;
             lastRegion=-1;
@@ -522,6 +588,9 @@ namespace SlimeRancherMultiplayer
                 avatar.Remove();
                 avatars.Remove(player);
             }
+            unsentBags.Remove(player);
+            loss.Remove(player);
+            entities.Forget(player);
             purchaseAt.Remove(player);
             pullAllowedAt.Remove(player);
             refreshAllowedAt.Remove(player);
@@ -539,6 +608,8 @@ namespace SlimeRancherMultiplayer
             refreshAllowedAt.Clear();
             pendingBaselines.Clear();
             foreach (RemoteAvatar avatar in avatars.Values) avatar.Remove();
+            unsentBags.Clear();
+            loss.Clear();
             avatars.Clear();
             entities.Clear();
             plots.Reset();

@@ -7,6 +7,7 @@ namespace SlimeRancherMultiplayer
 {
     internal struct LobbyMember
     {
+        internal CSteamID Id;
         internal string Name;
         internal bool IsHost, IsLocal;
         internal int? Ping;
@@ -44,7 +45,7 @@ namespace SlimeRancherMultiplayer
             {
                 CSteamID member = SteamMatchmaking.GetLobbyMemberByIndex(current, i);
                 if (!member.IsValid()) continue;
-                yield return new LobbyMember { Name = SteamFriends.GetFriendPersonaName(member),
+                yield return new LobbyMember { Id = member, Name = SteamFriends.GetFriendPersonaName(member),
                     IsHost = member == currentOwner, IsLocal = member == local, Ping = Transport.GetPing(member) };
             }
         }
@@ -97,6 +98,25 @@ namespace SlimeRancherMultiplayer
             SetStatus("Joining lobby / Подключение к лобби");
         }
 
+        internal bool InviteFriend(CSteamID friend)
+        {
+            return InLobby && !Busy && friend.IsValid() && SteamMatchmaking.InviteUserToLobby(current,friend);
+        }
+
+        internal static Dictionary<CSteamID,string> OnlineFriends()
+        {
+            var friends=new Dictionary<CSteamID,string>();
+            const EFriendFlags flags=EFriendFlags.k_EFriendFlagImmediate;
+            int count=SteamFriends.GetFriendCount(flags);
+            for (int i=0;i<count;i++)
+            {
+                var id=SteamFriends.GetFriendByIndex(i,flags);
+                if (!id.IsValid() || SteamFriends.GetFriendPersonaState(id)==EPersonaState.k_EPersonaStateOffline) continue;
+                friends[id]=SteamFriends.GetFriendPersonaName(id);
+            }
+            return friends;
+        }
+
         internal void Invite()
         {
             if (InLobby && !Busy) SteamFriends.ActivateGameOverlayInviteDialog(current);
@@ -111,9 +131,9 @@ namespace SlimeRancherMultiplayer
             Transport.Connect(currentOwner);
         }
 
-        internal static Dictionary<CSteamID, string> FindFriendsLobbies()
+        internal static Dictionary<CSteamID, LobbyMember> FindFriendsLobbies()
         {
-            var lobbies = new Dictionary<CSteamID, string>();
+            var lobbies = new Dictionary<CSteamID, LobbyMember>();
             const EFriendFlags flags = EFriendFlags.k_EFriendFlagImmediate;
             int count = SteamFriends.GetFriendCount(flags);
             for (int i = 0; i < count; i++)
@@ -122,7 +142,7 @@ namespace SlimeRancherMultiplayer
                 FriendGameInfo_t game;
                 if (!SteamFriends.GetFriendGamePlayed(friend, out game) || !game.m_steamIDLobby.IsLobby()) continue;
                 if (game.m_gameID.AppID() != SteamUtils.GetAppID() || lobbies.ContainsKey(game.m_steamIDLobby)) continue;
-                lobbies.Add(game.m_steamIDLobby, SteamFriends.GetFriendPersonaName(friend));
+                lobbies.Add(game.m_steamIDLobby, new LobbyMember{Id=friend,Name=SteamFriends.GetFriendPersonaName(friend)});
             }
             return lobbies;
         }

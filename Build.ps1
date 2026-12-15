@@ -1,6 +1,7 @@
 param(
     [Parameter(Mandatory = $true)][string]$GamePath,
     [string]$SrmlReferencePath,
+    [switch]$PairTest,
     [string]$OutputPath = (Join-Path $PSScriptRoot 'dist')
 )
 
@@ -40,6 +41,10 @@ $dll = Join-Path $target 'SlimeRancherMultiplayer.dll'
 $flags = @('/nologo', '/target:library', '/nostdlib+', '/noconfig', '/optimize+', '/warnaserror+', "/out:$dll")
 $flags += @($references | ForEach-Object { "/reference:$_" })
 $flags += @($sources | ForEach-Object { $_.FullName })
+if ($PairTest) {
+    $flags += '/define:SRMP_PAIR_TEST'
+    $flags += (Join-Path $PSScriptRoot 'Tests/PairProbe.cs')
+}
 & $compiler @flags
 if ($LASTEXITCODE -ne 0) { throw "Mod compilation failed ($LASTEXITCODE)." }
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'modinfo.json') -Destination $target -Force

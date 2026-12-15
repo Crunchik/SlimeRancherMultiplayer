@@ -110,15 +110,15 @@ internal static partial class Launcher
                         if(home)
                         {
                             using(var shade=new LinearGradientBrush(new Rectangle(0,0,996,429),
-                                Color.FromArgb(250,35,25,32),Color.FromArgb(0,35,25,32),0f))
+                                Color.FromArgb(248,17,51,70),Color.FromArgb(0,17,51,70),0f))
                             {
                                 shade.Blend=new Blend {Positions=new[]{0f,.42f,.75f,1f},Factors=new[]{0f,.26f,1f,1f}};
                                 artGraphics.FillRectangle(shade,0,0,996,429);
                             }
-                            Write(artGraphics,"Slime Rancher",28,100,64,Ink,"Trebuchet MS");
-                            Write(artGraphics,"Multiplayer",29,169,58,Pine,"Trebuchet MS");
-                            Write(artGraphics,"Создайте лобби или найдите друга",33,255,19,Ink);
-                            Write(artGraphics,"в игровом меню F8",33,282,19,Ink);
+                            Write(artGraphics,"Slime Rancher",28,100,64,White,"Trebuchet MS");
+                            Write(artGraphics,"Multiplayer",29,169,58,Ocean,"Trebuchet MS");
+                            Write(artGraphics,"Создайте лобби или найдите друга",33,255,19,White);
+                            Write(artGraphics,"в игровом меню F8",33,282,19,White);
                         }
                         using(var brush=new TextureBrush(artPanel,WrapMode.Clamp))
                         using(var shape=Round(w,428,24))

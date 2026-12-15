@@ -7,6 +7,7 @@ namespace SlimeRancherMultiplayer
     {
         internal long Id;
         internal short Species;
+        internal byte Expression;
         internal float X, Y, Z, Yaw, Pitch, Roll, VX, VY, VZ;
     }
 
@@ -17,17 +18,17 @@ namespace SlimeRancherMultiplayer
         internal const int MaxParts = 16;
         internal const int Capacity = BatchSize * MaxParts;
         private const int HeaderSize = 20;
-        private const int RecordSize = 31;
+        private const int RecordSize = 30;
         private static sbyte Speed(float v) { return (sbyte)Math.Round(Math.Max(-127, Math.Min(127, v * 4))); }
 
         internal ulong Session;
         internal uint Sequence, Stamp;
         internal int Part, Parts;
         internal byte Region;
-        internal bool Reliable;
+        internal bool Reliable, Delta;
         internal EntityState[] Records;
 
-        internal static byte[] Encode(ulong session, uint sequence, int part, int parts, EntityState[] records, int first, int count, uint stamp = 0, bool reliable = false, byte region=0)
+        internal static byte[] Encode(ulong session, uint sequence, int part, int parts, EntityState[] records, int first, int count, uint stamp = 0, bool reliable = false, byte region=0, bool delta=false)
         {
             using (var buffer = new MemoryStream(HeaderSize + count * RecordSize))
             using (var writer = new BinaryWriter(buffer))
@@ -38,7 +39,7 @@ namespace SlimeRancherMultiplayer
                 writer.Write(stamp);
                 // Low nibble is the chunk index (0..15). High nibble identifies the world.
                 writer.Write((byte)(part | (region<<4)));
-                writer.Write((byte)(parts | (reliable ? 128 : 0)));
+                writer.Write((byte)(parts | (delta ? 64 : 0) | (reliable ? 128 : 0)));
                 writer.Write((byte)count);
                 for (int i = first; i < first + count; i++)
                 {
@@ -48,7 +49,8 @@ namespace SlimeRancherMultiplayer
                     writer.Write(entry.X);
                     writer.Write(entry.Y);
                     writer.Write(entry.Z);
-                    writer.Write(entry.Yaw);
+                    writer.Write((ushort)Math.Round(((entry.Yaw+360f)%360f)*65535.0/360.0));
+                    writer.Write(entry.Expression);
                     writer.Write((byte)(entry.Pitch * 255 / 360));
                     writer.Write((byte)(entry.Roll * 255 / 360));
                     writer.Write(Speed(entry.VX));
@@ -73,27 +75,29 @@ namespace SlimeRancherMultiplayer
                 part &= 15;
                 if(region>4)return false;
                 bool reliable = (parts & 128) != 0;
-                parts &= 127;
+                bool delta = (parts & 64) != 0;
+                if (delta && (reliable || count == 0)) return false;
+                parts &= 63;
                 if (session == 0 || parts < 1 || parts > MaxParts || part >= parts || count > BatchSize
                     || (part < parts - 1 && count != BatchSize) || bytes.Length != HeaderSize + count * RecordSize) return false;
                 var records = new EntityState[count];
                 for (int i = 0; i < count; i++)
                 {
                     var state = new EntityState { Id = reader.ReadInt64(), Species = reader.ReadInt16(),
-                        X = reader.ReadSingle(), Y = reader.ReadSingle(), Z = reader.ReadSingle(), Yaw = reader.ReadSingle(),
+                        X = reader.ReadSingle(), Y = reader.ReadSingle(), Z = reader.ReadSingle(), Yaw = reader.ReadUInt16()*(360f/65535), Expression=reader.ReadByte(),
                         Pitch = reader.ReadByte() * (360f / 255), Roll = reader.ReadByte() * (360f / 255),
                         VX = reader.ReadSByte() / 4f, VY = reader.ReadSByte() / 4f, VZ = reader.ReadSByte() / 4f };
                     if (!IsValid(state)) return false;
                     records[i] = state;
                 }
-                frame = new EntityFrame { Session = session, Sequence = sequence, Stamp = stamp, Part = part, Parts = parts, Reliable = reliable, Region=region, Records = records };
+                frame = new EntityFrame { Session = session, Sequence = sequence, Stamp = stamp, Part = part, Parts = parts, Reliable = reliable, Delta = delta, Region=region, Records = records };
                 return true;
             }
         }
 
         internal static bool IsValid(EntityState state)
         {
-            return state.Id >= 2 && state.Species > 0 && Valid(state.X, 20000) && Valid(state.Y, 20000)
+            return state.Id >= 2 && state.Expression<=20 && state.Species > 0 && Valid(state.X, 20000) && Valid(state.Y, 20000)
                 && Valid(state.Z, 20000) && Valid(state.Yaw, 360) && Valid(state.Pitch, 360) && Valid(state.Roll, 360)
                 && Valid(state.VX, 1000) && Valid(state.VY, 1000) && Valid(state.VZ, 1000);
         }
@@ -118,6 +122,8 @@ namespace SlimeRancherMultiplayer
         {
             accepted = false;
             if (hasApplied && !WorldFrame.IsNewer(frame.Sequence, applied)) return null;
+            // Independent absolute movements never complete or displace a baseline.
+            if (frame.Delta) { accepted = true; return null; }
             // The reliable stream can trail several incomplete movement frames.
             // Retain one independent assembly until it finishes or a fresher snapshot wins.
             if (frame.Reliable)

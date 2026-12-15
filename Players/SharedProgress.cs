@@ -137,7 +137,14 @@ namespace SlimeRancherMultiplayer
         }
         internal static TeamFrame Team(SceneContext s,ulong token)
         {
-            var state=new TeamFrame{Action=TeamAction.State,Session=token,Awards=awards,Balance=s.PlayerState.GetCurrency()};
+            var world=s.GameModel.GetWorldModel();
+            var player=s.GameModel.GetPlayerModel();
+            var state=new TeamFrame{Action=TeamAction.State,Session=token,Awards=awards,Balance=s.PlayerState.GetCurrency(),
+                Keys=player.keys,Weather=(byte)world.currWeather,WeatherUntil=world.weatherUntil,
+                Fire=(byte)world.currFirestormMode,Ambiance=(byte)world.currFirestormAmbianceMode,
+                FireAt=world.nextFirestormTime,FireUntil=world.endFirestormTime,ColumnsUntil=world.endFirecolumnsTime,Seed=world.econSeed};
+            foreach(var zone in player.unlockedZoneMaps)
+                if((int)zone>=0 && (int)zone<=14 && (int)zone!=6)state.Maps|=(ushort)(1<<(int)zone);
             for(int i=0;i<23;i++)
             {
                 Upgrade id=(Upgrade)TeamFrame.Id(i);
@@ -156,6 +163,22 @@ namespace SlimeRancherMultiplayer
             var before=Team(s,f.Session);
             var model=s.GameModel.GetPlayerModel();
             model.currency=f.Balance;
+            if(before.Keys!=f.Keys)model.SetKeys(f.Keys);
+            if(before.Maps!=f.Maps)
+            {
+                var maps=new List<ZoneDirector.Zone>();
+                for(int i=0;i<15;i++)if((f.Maps&(1<<i))!=0)maps.Add((ZoneDirector.Zone)i);
+                model.SetUnlockedZoneMaps(maps);
+            }
+            var world=s.GameModel.GetWorldModel();
+            world.currWeather=(AmbianceDirector.Weather)f.Weather;
+            world.weatherUntil=f.WeatherUntil;
+            world.currFirestormMode=(FirestormActivator.Mode)f.Fire;
+            world.currFirestormAmbianceMode=(FirestormActivator.Mode)f.Ambiance;
+            world.nextFirestormTime=f.FireAt;
+            world.endFirestormTime=f.FireUntil;
+            world.endFirecolumnsTime=f.ColumnsUntil;
+            world.econSeed=f.Seed;
             ulong newAwards=f.Awards&~awards;
             awards=f.Awards|unsent;
             RefreshAwardViews(newAwards,receivedAwards);
@@ -205,7 +228,7 @@ namespace SlimeRancherMultiplayer
             if(host)
             {
                 var f=Team(s,session);
-                if(now>=repeatTeam || f.Owned!=lastTeam.Owned || f.Available!=lastTeam.Available || f.Awards!=lastTeam.Awards)
+                if(now>=repeatTeam || f.Owned!=lastTeam.Owned || f.Available!=lastTeam.Available || f.Awards!=lastTeam.Awards || !f.SameWorld(lastTeam))
                 {
                     lastTeam=f;
                     transport.SendTeam(f);

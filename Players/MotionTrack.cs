@@ -18,6 +18,8 @@ namespace SlimeRancherMultiplayer
         private readonly float delay;
         internal MotionTrack(float seconds) { delay = seconds; }
 
+        internal void Reset(){count=0;}
+
         internal void Push(uint millis, float now, Vector3 position, Quaternion rotation, Vector3 velocity)
         {
             float step = unchecked((int)(millis - stamp)) * .001f;

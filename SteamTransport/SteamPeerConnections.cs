@@ -62,7 +62,7 @@ namespace SlimeRancherMultiplayer
             foreach (var peer in peers)
             {
                 if (peer.Value.m_SteamID != steamId || !connected.Contains(peer.Key)) continue;
-                SteamMessages.Send(peer.Key, packet, reliable);
+                TrySend(peer.Key, packet, reliable);
                 return;
             }
         }
@@ -72,17 +72,17 @@ namespace SlimeRancherMultiplayer
             byte[] data = WorldFrame.Encode(frame);
             foreach (var peer in peers)
                 if (connected.Contains(peer.Key) && peer.Value.m_SteamID != frame.Player)
-                    SteamMessages.Send(peer.Key, data, frame.Kind != WorldMessage.Pose && frame.Kind != WorldMessage.Pull);
+                    TrySend(peer.Key, data, frame.Kind != WorldMessage.Pose && frame.Kind != WorldMessage.Pull);
         }
 
-        internal void SendWorldTo(ulong steamId, WorldFrame frame)
+        internal bool SendWorldTo(ulong steamId, WorldFrame frame)
         {
             foreach (var peer in peers)
             {
                 if (peer.Value.m_SteamID != steamId || !connected.Contains(peer.Key)) continue;
-                SteamMessages.Send(peer.Key, WorldFrame.Encode(frame));
-                return;
+                return TrySend(peer.Key, WorldFrame.Encode(frame));
             }
+            return false;
         }
 
         internal SteamPeerConnections()
@@ -124,6 +124,30 @@ namespace SlimeRancherMultiplayer
             return null;
         }
 
+        internal int PacketErrors { get; private set; }
+        private bool TrySend(HSteamNetConnection peer, byte[] payload, bool reliable=true)
+        {
+            if(SteamMessages.Send(peer,payload,reliable)) return true;
+            PacketErrors++;
+            return false;
+        }
+        internal string Traffic(bool ru)
+        {
+            int ping=-1;
+            float upload=0,download=0;
+            foreach(var peer in connected)
+            {
+                SteamNetworkingQuickConnectionStatus status;
+                if(!SteamNetworkingSockets.GetQuickConnectionStatus(peer,out status))continue;
+                ping=Math.Max(ping,status.m_nPing);
+                upload+=status.m_flOutBytesPerSec;
+                download+=status.m_flInBytesPerSec;
+            }
+            return (ping<0?"—":ping.ToString()) + (ru?" мс    Вход ":" ms    In ") +
+                (download/1024).ToString("0.0") + (ru?"    Выход ":"    Out ") +
+                (upload/1024).ToString("0.0") + (ru?" КБ/с":" KB/s");
+        }
+
         internal bool SendChat(string text)
         {
             ulong sender = IsListening ? SteamUser.GetSteamID().m_SteamID : 0;
@@ -136,7 +160,7 @@ namespace SlimeRancherMultiplayer
                 return true;
             }
             foreach (var peer in peers)
-                if (connected.Contains(peer.Key)) return SteamMessages.Send(peer.Key, message);
+                if (connected.Contains(peer.Key)) return TrySend(peer.Key, message);
             return false;
         }
 
@@ -144,6 +168,8 @@ namespace SlimeRancherMultiplayer
         {
             foreach (var peer in peers)
             {
+                // Check membership once per connection and frame, not for each pose.
+                bool allowed=!IsListening || IsMember(peer.Value);
                 int drained = 0;
                 while (drained < 256)
                 {
@@ -153,44 +179,48 @@ namespace SlimeRancherMultiplayer
                     for (int i = 0; i < count; i++)
                     {
                         byte[] message = SteamMessages.ReadAndRelease(received[i]);
-                        if (message == null || message.Length == 0) continue;
+                        if (!allowed || message == null || message.Length == 0) { PacketErrors++; continue; }
                         if(message[0]==TeamFrame.Kind)
                         {
                             TeamFrame frameTeam;
-                            if(TeamReceived!=null && (!IsListening || IsMember(peer.Value)) && TeamFrame.TryDecode(message,IsListening,out frameTeam))
+                            if(TeamReceived!=null && TeamFrame.TryDecode(message,IsListening,out frameTeam))
                                 TeamReceived(peer.Value.m_SteamID,frameTeam);
+                            else PacketErrors++;
                             continue;
                         }
                         if (message[0] == PlotFrame.Kind)
                         {
                             PlotFrame plot;
                             if (!IsListening && PlotReceived != null && PlotFrame.TryDecode(message, out plot)) PlotReceived(plot);
+                            else PacketErrors++;
                             continue;
                         }
                         if (message[0] == DoorFrame.Kind)
                         {
                             DoorFrame door;
                             if (!IsListening && DoorReceived != null && DoorFrame.TryDecode(message, out door)) DoorReceived(door);
+                            else PacketErrors++;
                             continue;
                         }
                         if (message[0] == EntityFrame.Kind)
                         {
                             EntityFrame entities;
                             if (!IsListening && EntitiesReceived != null && EntityFrame.TryDecode(message, out entities)) EntitiesReceived(entities);
+                            else PacketErrors++;
                             continue;
                         }
                         WorldFrame frame;
                         if (WorldFrame.TryDecode(message, out frame))
                         {
-                            if (WorldReceived != null && (!IsListening || IsMember(peer.Value))) WorldReceived(peer.Value.m_SteamID, frame);
+                            if (WorldReceived != null) WorldReceived(peer.Value.m_SteamID, frame);
                             continue;
                         }
                         ulong author;
                         string text;
-                        if (!ChatFrame.TryDecode(message, out author, out text)) continue;
+                        if (!ChatFrame.TryDecode(message, out author, out text)) { PacketErrors++; continue; }
                         if (IsListening)
                         {
-                            if (author != 0 || !IsMember(peer.Value) || !AllowChat(peer.Key)) continue;
+                            if (author != 0 || !AllowChat(peer.Key)) continue;
                             author = peer.Value.m_SteamID;
                             Broadcast(ChatFrame.Encode(author, text));
                         }
@@ -213,7 +243,7 @@ namespace SlimeRancherMultiplayer
         private void Broadcast(byte[] message)
         {
             foreach (var peer in peers)
-                if (connected.Contains(peer.Key)) SteamMessages.Send(peer.Key, message);
+                if (connected.Contains(peer.Key)) TrySend(peer.Key, message);
         }
 
         private void AddChat(ulong author, string text)
@@ -293,6 +323,7 @@ namespace SlimeRancherMultiplayer
             if (IsListening) SteamNetworkingSockets.CloseListenSocket(listener);
             listener = HSteamListenSocket.Invalid;
             lobby = CSteamID.Nil;
+            PacketErrors=0;
             LastState = null;
             chat.Clear();
             ChatRevision++;

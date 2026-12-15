@@ -12,9 +12,9 @@ internal static partial class Launcher
 {
     internal sealed partial class Dashboard : Form
     {
-        static readonly Color Paper=Color.FromArgb(30,26,34), Ink=Color.FromArgb(255,244,227),
-            Secondary=Color.FromArgb(223,203,191), Pine=Color.FromArgb(255,187,120), Sand=Color.FromArgb(58,46,53),
-            Rule=Color.FromArgb(97,75,78), White=Color.FromArgb(45,34,42), Ocean=Color.FromArgb(239,155,100);
+        static readonly Color Paper=Color.FromArgb(183,231,236), Ink=Color.FromArgb(34,54,67),
+            Secondary=Color.FromArgb(52,86,102), Pine=Color.FromArgb(200,45,103), Sand=Color.FromArgb(214,243,239),
+            Rule=Color.FromArgb(130,202,214), White=Color.FromArgb(244,253,248), Ocean=Color.FromArgb(235,240,145);
         readonly Library library;
         readonly Meadow body=new Meadow();
         readonly Panel content=new Panel { BackColor=Paper };
@@ -54,13 +54,25 @@ internal static partial class Launcher
             quickUpdate.Visible=false;
             FormClosing+=(s,e)=>e.Cancel=busy && e.CloseReason==CloseReason.UserClosing;
             FormClosed+=(s,e)=>{if(Icon!=null)Icon.Dispose();};
+            transition.Tick+=(s,e)=>StepPage();
+            Disposed+=(s,e)=>transition.Dispose();
             Shown+=(s,e)=>{UpdateMotion(); if(Opacity>0)CheckCloud(true);};
             Resize+=(s,e)=>UpdateMotion();
             Render(0);
         }
 
+        readonly Timer transition=new Timer{Interval=16};
+        readonly Stopwatch transitionClock=new Stopwatch();
+        bool CanAnimate {get{return library!=null && !library.Still && Visible && WindowState!=FormWindowState.Minimized && Opacity>0;}}
+        void StepPage()
+        {
+            double remaining=CanAnimate?Math.Max(0,1-transitionClock.Elapsed.TotalMilliseconds/175):0;
+            content.Top=92+(int)Math.Round(11*remaining*remaining*remaining);
+            if(remaining==0){transition.Stop();transitionClock.Reset();}
+        }
         void UpdateMotion()
         {
+            if(!CanAnimate)StepPage();
             if(library!=null)body.Animate(!library.Still && Visible && WindowState!=FormWindowState.Minimized);
         }
 
@@ -97,6 +109,7 @@ internal static partial class Launcher
             internal Color Normal, Over, Down;
             internal Key()
             {
+                timer.Tick+=StepHover;
                 SetStyle(ControlStyles.UserPaint|ControlStyles.AllPaintingInWmPaint|ControlStyles.OptimizedDoubleBuffer,true);
                 FlatStyle=FlatStyle.Flat;
                 FlatAppearance.BorderSize=0;
@@ -104,10 +117,37 @@ internal static partial class Launcher
                 BackColor=Paper;
             }
             bool hover,pressed;
-            protected override void OnMouseEnter(EventArgs e){hover=true;Invalidate();base.OnMouseEnter(e);}
-            protected override void OnMouseLeave(EventArgs e){hover=false;Invalidate();base.OnMouseLeave(e);}
+            float amount, startAmount, target;
+            readonly Stopwatch fade=new Stopwatch();
+            readonly Timer timer=new Timer {Interval=16};
+            void ChangeHover(bool over)
+            {
+                hover=over;
+                target=over?1:0;
+                var parent=FindForm() as Dashboard;
+                timer.Stop();
+                if(parent==null || !parent.CanAnimate)amount=target;
+                else
+                {
+                    startAmount=amount;
+                    fade.Restart();
+                    timer.Start();
+                }
+                Invalidate();
+            }
+            void StepHover(object sender,EventArgs e)
+            {
+                float t=Math.Min(1f,(float)fade.Elapsed.TotalMilliseconds/125f);
+                amount=target+(startAmount-target)*(1-t)*(1-t);
+                if(t>=1){timer.Stop();fade.Reset();}
+                Invalidate();
+            }
+            protected override void Dispose(bool disposing){if(disposing)timer.Dispose();base.Dispose(disposing);}
+            protected override void OnMouseEnter(EventArgs e){ChangeHover(true);base.OnMouseEnter(e);}
+            protected override void OnMouseLeave(EventArgs e){ChangeHover(false);base.OnMouseLeave(e);}
             protected override void OnMouseDown(MouseEventArgs e){pressed=true;Invalidate();base.OnMouseDown(e);}
             protected override void OnMouseUp(MouseEventArgs e){pressed=false;Invalidate();base.OnMouseUp(e);}
+            protected override void OnMouseCaptureChanged(EventArgs e){pressed=false;Invalidate();base.OnMouseCaptureChanged(e);}
             protected override void OnPaint(PaintEventArgs e)
             {
                 var g=e.Graphics;
@@ -119,10 +159,14 @@ internal static partial class Launcher
                 bool start=Text=="Играть";
                 bool nav=scene!=null && !start && Text!="Обновить";
                 Color ink=Enabled?ForeColor:Secondary;
-                bool selected=nav && Normal==Ocean;
-                Color face=!Enabled?Sand:down?Down:hover?Over:nav?Paper:Normal;
+
+                Color baseColor=Normal;
+                Color face=!Enabled?Sand:down?Down:Color.FromArgb(
+                    (int)(baseColor.R+(Over.R-baseColor.R)*amount),
+                    (int)(baseColor.G+(Over.G-baseColor.G)*amount),
+                    (int)(baseColor.B+(Over.B-baseColor.B)*amount));
                 using(var fill=new SolidBrush(face))
-                using(var shape=Round(Width-5,Height-5,12))
+                using(var shape=Round(Width-5,Height-5,Math.Min(20,(Height-5)/2)))
                 {
                     g.TranslateTransform(2,2);
                     g.FillPath(fill,shape);
@@ -130,7 +174,7 @@ internal static partial class Launcher
                         using(var pen=new Pen(Ink,2))g.DrawPath(pen,shape);
                     g.ResetTransform();
                 }
-                if(selected)using(var pen=new Pen(Pine,2))g.DrawLine(pen,12,Height-2,Width-12,Height-2);
+
                 var rect=new Rectangle(0,down?1:0,Width,Height);
                 if(scene!=null && Text!="Обновить")
                 {
@@ -151,7 +195,7 @@ internal static partial class Launcher
         static Button MakeButton(Control c,string title,int x,int y,int w,int h,bool primary,bool bare)
         {
             var button=new Key{Text=title,Normal=primary?Pine:bare?White:Sand,ForeColor=primary?White:Ink,
-                Over=primary?Ocean:Rule,Down=primary?Pine:Rule,
+                Over=primary?Color.FromArgb(229,68,124):Rule,Down=primary?Color.FromArgb(169,40,90):Rule,
                 Font=new Font("Segoe UI Semibold",h>50?21:bare?17:16,GraphicsUnit.Pixel),Cursor=Cursors.Hand};
             button.SetBounds(x,y,w,h);
             c.Controls.Add(button);
@@ -243,6 +287,7 @@ internal static partial class Launcher
         {
             content.SuspendLayout();
             while(content.Controls.Count>0)content.Controls[0].Dispose();
+            bool animateChange=section!=page && section!=0 && CanAnimate;
             page=section;
             bool home=page==0;
             content.Visible=!home;
@@ -255,9 +300,9 @@ internal static partial class Launcher
                 tab.SetBounds(starts[i],16,widths[i],44);
                 bool selected=i==section;
                 tab.Normal=selected?Ocean:Paper;
-                tab.Over=Sand;
+                tab.Over=selected?Ocean:Sand;
                 tab.Down=Rule;
-                tab.ForeColor=selected?Pine:Ink;
+                tab.ForeColor=Ink;
                 tab.Invalidate();
             }
             body.Page(section);
@@ -283,6 +328,9 @@ internal static partial class Launcher
                 navigation[4].Invalidate();
             }
             content.ResumeLayout();
+            transition.Stop();
+            if(animateChange){transitionClock.Restart();StepPage();transition.Start();}
+            else content.Top=92;
             if(home)play.Select();else navigation[section].Select();
         }
 
@@ -400,7 +448,7 @@ internal static partial class Launcher
                     g.FillPath(brush,path);
                     if(Focused && ShowFocusCues) using(var pen=new Pen(Ink,2))g.DrawPath(pen,path);
                 }
-                using(var thumb=new SolidBrush(Checked?White:Ink))g.FillEllipse(thumb,Checked?27:3,3,22,22);
+                using(var thumb=new SolidBrush(White))g.FillEllipse(thumb,Checked?27:3,3,22,22);
             }
         }
 
@@ -417,7 +465,7 @@ internal static partial class Launcher
             Option("Оконный режим","Запросить разрешение 1280 × 720",68,library.Windowed,b=>library.Windowed=b);
             Option("Без дополнительных модов","Оставить включённым только мультиплеер",144,library.Safe,b=>library.Safe=b);
             Option("Закрывать лаунчер","После запуска игры",220,library.CloseOnPlay,b=>library.CloseOnPlay=b);
-            Option("Фоновые эффекты","Движение пыльцы при открытии ранчо",296,!library.Still,b=>{ library.Still=!b; UpdateMotion(); });
+            Option("Анимация интерфейса","Плавные переходы, подсветка кнопок и пыльца",296,!library.Still,b=>{ library.Still=!b; UpdateMotion(); });
             for(int i=0;i<4;i++)Line(content,24,62+i*75,708,1);
             Add(content,"Открыть резервные копии",24,392,344,44,()=>Open(library.Backups));
             Add(content,"Открыть папку модов",388,392,344,44,()=>Open(library.Shelf));

@@ -26,14 +26,14 @@ namespace SlimeRancherMultiplayer
             applied.Clear();
         }
 
-        internal void SendChanged(SceneContext scene, SteamPeerConnections transport, ulong session)
+        internal void SendChanged(SceneContext scene, SteamPeerConnections transport, ulong session, bool refresh)
         {
             foreach (var entry in scene.GameModel.AllDoors())
             {
                 byte state = (byte)entry.Value.state;
                 if (state > 2) continue;
                 byte previous;
-                if (sent.TryGetValue(entry.Key, out previous) && previous == state) continue;
+                if (!refresh && sent.TryGetValue(entry.Key, out previous) && previous == state) continue;
                 sent[entry.Key] = state;
                 var frame = new DoorFrame { Session = session, State = state, Location = entry.Key };
                 byte[] packet = frame.Encode();
@@ -47,8 +47,7 @@ namespace SlimeRancherMultiplayer
             {
                 byte state = (byte)entry.Value.state;
                 if (state > 2) continue;
-                sent[entry.Key] = state;
-                if (state == (byte)AccessDoor.State.LOCKED) continue;
+                // A unicast must not advance the global broadcast cache.
                 var frame = new DoorFrame { Session = session, State = state, Location = entry.Key };
                 byte[] packet = frame.Encode();
                 if (packet != null) transport.SendDoorTo(steamId, packet);

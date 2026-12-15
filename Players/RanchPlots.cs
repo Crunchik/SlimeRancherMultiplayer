@@ -53,7 +53,7 @@ namespace SlimeRancherMultiplayer
                 byte type = (byte)plot.Value.typeId;
                 byte crop = plot.Value.typeId == LandPlot.Id.GARDEN ? (byte)plot.Value.attachedId : (byte)0;
                 uint upgrades = UpgradesOf(plot.Value);
-                sent[plot.Key] = Pack(type, crop, upgrades);
+                // Do not suppress a simultaneous change for guests already in the world.
                 var frame = new PlotFrame { Session = session, Type = type, Crop = crop, Location = plot.Key, Upgrades = upgrades };
                 byte[] packet = frame.Encode();
                 if (packet != null) transport.SendPlotTo(steamId, packet);

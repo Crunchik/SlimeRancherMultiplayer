@@ -55,12 +55,12 @@ internal class LauncherUiProbe
             };
             if(!changes())return 6;
             click("Настройки");
-            var motion=Walk(form).OfType<CheckBox>().Single(b=>b.Text=="Фоновые эффекты");
+            var motion=Walk(form).OfType<CheckBox>().Single(b=>b.Text=="Анимация интерфейса");
             motion.Checked=false;
             click("Ранчо");
             if(changes())return 7;
             click("Настройки");
-            Walk(form).OfType<CheckBox>().Single(b=>b.Text=="Фоновые эффекты").Checked=true;
+            Walk(form).OfType<CheckBox>().Single(b=>b.Text=="Анимация интерфейса").Checked=true;
             click("Ранчо");
             if(!changes())return 8;
             Console.WriteLine("PASS filters, save date, animation on/off/on");

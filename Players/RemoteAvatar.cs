@@ -182,6 +182,7 @@ namespace SlimeRancherMultiplayer
 
         internal void Apply(WorldFrame frame, float now)
         {
+            if(Region!=frame.Region){track.Reset();placed=false;}
             Region=frame.Region;
             destination = new Vector3(frame.X, frame.Y, frame.Z);
             var rotation = Quaternion.Euler(0, frame.Yaw, 0);

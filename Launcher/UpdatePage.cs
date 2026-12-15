@@ -30,14 +30,13 @@ internal static partial class Launcher
             if(available!=null)
                 Add(content,"Установить и открыть",24,268,248,48,InstallCloud,true).Enabled=!checking;
             else if(accessUnavailable)
-                Add(content,"Открыть загрузки",24,268,220,48,OpenDownloads,true);
+                Add(content,"Релизы на GitHub",24,268,220,48,OpenDownloads,true);
             Add(content,"Проверить обновления",available!=null?284:accessUnavailable?260:24,268,230,48,
                 ()=>CheckCloud(false),available==null && !accessUnavailable).Enabled=!checking;
-            if(!accessUnavailable)
-                Add(content,"Открыть загрузки",24,374,220,44,OpenDownloads);
+
         }
 
-        private static void OpenDownloads(){Process.Start(CloudUpdate.Repository+"/blob/main/README.md");}
+        private static void OpenDownloads(){Process.Start(CloudUpdate.Repository+"/releases/latest");}
 
         private async void CheckCloud(bool quiet)
         {

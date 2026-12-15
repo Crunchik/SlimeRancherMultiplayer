@@ -27,6 +27,13 @@ namespace SlimeRancherMultiplayer
         internal long Actor;
         internal short Species;
         internal byte Count;
+        internal static bool SamePose(WorldFrame a, WorldFrame b)
+        {
+            return a.Session==b.Session && a.Region==b.Region && a.Flags==b.Flags && a.Pitch==b.Pitch
+                && Math.Abs(a.X-b.X)<.002f && Math.Abs(a.Y-b.Y)<.002f && Math.Abs(a.Z-b.Z)<.002f
+                && Math.Abs(a.Yaw-b.Yaw)<.1f && Math.Abs(a.VX-b.VX)<.03f
+                && Math.Abs(a.VY-b.VY)<.03f && Math.Abs(a.VZ-b.VZ)<.03f;
+        }
         internal int Currency;
 
         internal static byte[] Encode(WorldFrame frame)
@@ -51,7 +58,7 @@ namespace SlimeRancherMultiplayer
                     writer.Write(frame.Flags);
                     writer.Write(frame.Stamp);
                     writer.Write(frame.Region);
-                    writer.Write((byte)0); // Reserved for compatibility with earlier srmp/12 clients.
+                    writer.Write((byte)0); // Reserved.
                 }
                 if (frame.Kind == WorldMessage.Clock) writer.Write(frame.WorldTime);
                 if (frame.Kind == WorldMessage.Pull) writer.Write(frame.Actor);
@@ -127,7 +134,7 @@ namespace SlimeRancherMultiplayer
                 frame.Flags = reader.ReadByte();
                 frame.Stamp = reader.ReadUInt32();
                 frame.Region = reader.ReadByte();
-                reader.ReadByte(); // Older senders can still include a wardrobe selection.
+                reader.ReadByte(); // Reserved.
                 if(frame.Region>4)return false;
                 return WithinBounds(frame.X, 20000) && WithinBounds(frame.Y, 20000) && WithinBounds(frame.Z, 20000)
                     && WithinBounds(frame.Yaw, 360)
