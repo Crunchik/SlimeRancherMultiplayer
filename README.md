@@ -6,7 +6,7 @@
 
 Для совместной игры обоим нужен EXE версии 0.9.9 и одинаковый набор модов. Статистика соединения доступна в **F8 → Настройки → Показать статистику**.
 
-![Главное окно лаунчера Slime Rancher Multiplayer](Documentation/images/launcher.png)
+![Главное окно лаунчера Slime Rancher Multiplayer](Documentation/images/launcher-0.9.9-rounded.png)
 
 ## Как начать играть вдвоём
 
