@@ -1,6 +1,10 @@
-# Slime Rancher Multiplayer 0.9.15
+# Slime Rancher Multiplayer 0.9.16
 
 A network ranch preview for the original Slime Rancher. **F8** contains Ranch, Players, Chat and Settings pages. The build replicates player movement and the host's clock, shows nearby host actors such as chickens and slimes, and applies the host's plot types, upgrades, and crop types. A guest can pull eligible nearby actors with the game's vacuum binding. The host applies the physics.
+
+## Changes in 0.9.16
+
+Guest chickens retain their original skeleton. Host vacuum requests for ripe crops now persist between packets.
 
 ## Changes in 0.9.15
 
@@ -23,7 +27,7 @@ Both players must use the same EXE. Protocol `srmp/14` requires the same version
 ## Install
 
 1. Install the original Windows Steam game. Build `20421381` was used for development.
-2. Each player opens the `0.9.15` version of `SlimeRancherMultiplayer-0.9.15.exe`. Press **Играть** in the Russian launcher. The launcher downloads SRML, creates a separate game copy, and uses `%LOCALAPPDATA%\SlimeRancherMultiplayer\multiplayer-profile` for mod saves.
+2. Each player opens the `0.9.16` version of `SlimeRancherMultiplayer-0.9.16.exe`. Press **Играть** in the Russian launcher. The launcher downloads SRML, creates a separate game copy, and uses `%LOCALAPPDATA%\SlimeRancherMultiplayer\multiplayer-profile` for mod saves.
 3. First launch needs about 2 GB on the system drive. Use the same EXE for subsequent launches. Manual installation requires [SRML 0.2.1c](https://github.com/SlimeRancherModding/SRML/releases/tag/v0.2.1), the mod folder under `SRML/Mods`, and a separate profile path with `-srmp-profile`.
 
 ## Mods

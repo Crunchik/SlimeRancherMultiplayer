@@ -132,13 +132,17 @@ namespace SlimeRancherMultiplayer
         internal void ExpireHarvests(float now)
         {
             expiredHarvests.Clear();
+            // Pending expires after one Unity frame. Bridge the 80 ms between
+            // validated pulls, but never clear a simultaneous local vacuum.
             foreach (var request in harvestRequests)
-                if (request.Key == null || now >= request.Value) expiredHarvests.Add(request.Key);
-            foreach (var harvest in expiredHarvests)
             {
-                if (harvest != null) harvest.Pending = false;
-                harvestRequests.Remove(harvest);
+                var vac = request.Key;
+                if (vac == null || now >= request.Value || !vac.gameObject.activeInHierarchy ||
+                    vac.isHeld() || vac.isCaptive() || vac.GetComponent<Rigidbody>() == null || !vac.GetComponent<Rigidbody>().isKinematic)
+                    expiredHarvests.Add(vac);
+                else vac.Pending = true;
             }
+            foreach (var harvest in expiredHarvests) harvestRequests.Remove(harvest);
         }
 
         private static bool CanHarvest(Transform actor, ActorModel model)
@@ -231,7 +235,11 @@ namespace SlimeRancherMultiplayer
             Vector3 from = start + Vector3.up * 1.1f;
             Vector3 point = actor.position;
             var collider = actor.GetComponentInChildren<Collider>();
-            if (collider != null) point = collider.bounds.center;
+            if (collider != null && collider.enabled)
+            {
+                point = collider.bounds.center;
+                if (body.isKinematic) point.y = collider.bounds.max.y;
+            }
             // Keep the ray just above the crop's feet on slopes and planting beds.
             point.y = Mathf.Max(point.y, actor.position.y + .12f);
             Vector3 movement = from - point;
@@ -247,7 +255,7 @@ namespace SlimeRancherMultiplayer
             if (body.isKinematic)
             {
                 vacuumable.Pending = true;
-                harvestRequests[vacuumable] = Time.realtimeSinceStartup + .5f;
+                harvestRequests[vacuumable] = Time.realtimeSinceStartup + .25f;
                 return true;
             }
             if (movement.sqrMagnitude <= 4f && bag != null)
@@ -474,7 +482,8 @@ namespace SlimeRancherMultiplayer
             var root = new GameObject("SRMP " + species);
             bool slime = Identifiable.IsSlime(species);
             var lookup = GameContext.Instance == null ? null : GameContext.Instance.LookupDirector;
-            var canonical = slime && lookup != null ? lookup.GetPrefab(species) : null;
+            var bird = Identifiable.IsAnimal(species) && !slime;
+            var canonical = (slime || bird) && lookup != null ? lookup.GetPrefab(species) : null;
             Contact.Animal(root, canonical != null ? canonical : prefab, species);
             var assets = root.AddComponent<ReplicaResources>();
             var visualRoot = new GameObject("SRMP model");
@@ -519,7 +528,7 @@ namespace SlimeRancherMultiplayer
                 }
             }
             if (visible == 0 && !Application.isBatchMode)
-                visible = CopyRenderers(canonical != null ? canonical : prefab, visualRoot, assets);
+                visible = CopyRenderers(canonical != null ? canonical : prefab, visualRoot, assets, bird);
             if(visible==0 && !Application.isBatchMode)
             {
                 var shape=GameObject.CreatePrimitive(Identifiable.IsPlort(species)?PrimitiveType.Cube:PrimitiveType.Sphere);
@@ -539,7 +548,23 @@ namespace SlimeRancherMultiplayer
 
         private static readonly HashSet<Identifiable.Id> missingVisuals=new HashSet<Identifiable.Id>();
 
-        private static int CopyRenderers(GameObject prefab,GameObject root,ReplicaResources assets)
+        // Preserve shared bones for the body, eyes and beak without cloning AI or physics.
+        private static Transform BirdNode(Transform node, Transform prefab, Transform root, Dictionary<Transform,Transform> nodes)
+        {
+            if (node == null) return null;
+            Transform copy;
+            if (nodes.TryGetValue(node, out copy)) return copy;
+            var parent = node == prefab ? root : BirdNode(node.parent, prefab, root, nodes);
+            copy = new GameObject(node.name).transform;
+            copy.SetParent(parent, false);
+            copy.localPosition = node == prefab ? Vector3.zero : node.localPosition;
+            copy.localRotation = node == prefab ? Quaternion.identity : node.localRotation;
+            copy.localScale = node.localScale;
+            nodes.Add(node, copy);
+            return copy;
+        }
+
+        private static int CopyRenderers(GameObject prefab,GameObject root,ReplicaResources assets, bool bird = false)
         {
             int visible=0;
             if (prefab != null)
@@ -547,6 +572,7 @@ namespace SlimeRancherMultiplayer
                 var app=prefab.GetComponentInChildren<SlimeAppearanceApplicator>(true);
                 var face=app==null || app.Appearance==null ? null : app.Appearance.Face;
                 // A flat replica has no LODGroup, so copying every tier draws overlapping bodies.
+                var nodes = bird ? new Dictionary<Transform,Transform>() : null;
                 var lowerLods = new HashSet<Renderer>();
                 foreach (var group in prefab.GetComponentsInChildren<LODGroup>(true))
                 {
@@ -571,7 +597,7 @@ namespace SlimeRancherMultiplayer
                     var skin = source as SkinnedMeshRenderer;
                     if (skin != null && skin.sharedMesh != null)
                     {
-                        if (prefab.scene.IsValid())
+                        if (!bird && prefab.scene.IsValid())
                         {
                             mesh = new Mesh();
                             skin.BakeMesh(mesh);
@@ -591,12 +617,27 @@ namespace SlimeRancherMultiplayer
                         continue;
                     }
                     if (baked) assets.Meshes.Add(mesh);
-                    var target = CopyMeshTransform(root.transform,prefab.transform,source.transform);
-                    target.gameObject.AddComponent<MeshFilter>().sharedMesh = mesh;
-                    var renderer = target.gameObject.AddComponent<MeshRenderer>();
+                    var target = bird ? BirdNode(source.transform,prefab.transform,root.transform,nodes)
+                                      : CopyMeshTransform(root.transform,prefab.transform,source.transform);
+                    Renderer renderer;
+                    if (bird && skin != null)
+                    {
+                        var body = target.gameObject.AddComponent<SkinnedMeshRenderer>();
+                        body.sharedMesh = mesh;
+                        body.bones = Array.ConvertAll(skin.bones, bone => BirdNode(bone,prefab.transform,root.transform,nodes));
+                        body.rootBone = BirdNode(skin.rootBone,prefab.transform,root.transform,nodes);
+                        body.localBounds = skin.localBounds;
+                        for (int i=0; i<mesh.blendShapeCount; ++i) body.SetBlendShapeWeight(i,skin.GetBlendShapeWeight(i));
+                        renderer = body;
+                    }
+                    else
+                    {
+                        target.gameObject.AddComponent<MeshFilter>().sharedMesh = mesh;
+                        renderer = target.gameObject.AddComponent<MeshRenderer>();
+                    }
                     var materials=source.sharedMaterials;
                     renderer.sharedMaterials = materials;
-                    if(face!=null)assets.BindFace(renderer,face,materials);
+                    if(face!=null && renderer is MeshRenderer)assets.BindFace((MeshRenderer)renderer,face,materials);
                     var properties = new MaterialPropertyBlock();
                     source.GetPropertyBlock(properties);
                     renderer.SetPropertyBlock(properties);

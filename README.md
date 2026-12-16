@@ -2,11 +2,11 @@
 
 Кооперативный мод для первой **Slime Rancher** в Steam под Windows. Играйте с друзьями на общем ранчо через Steam.
 
-**[Скачать 0.9.15 для Windows](https://github.com/Crunchik/SlimeRancherMultiplayer/releases/download/v0.9.15/SlimeRancherMultiplayer-0.9.15.exe)** · [Изменения и SHA-256](https://github.com/Crunchik/SlimeRancherMultiplayer/releases/tag/v0.9.15) · [Все версии](https://github.com/Crunchik/SlimeRancherMultiplayer/releases)
+**[Скачать 0.9.16 для Windows](https://github.com/Crunchik/SlimeRancherMultiplayer/releases/download/v0.9.16/SlimeRancherMultiplayer-0.9.16.exe)** · [Изменения и SHA-256](https://github.com/Crunchik/SlimeRancherMultiplayer/releases/tag/v0.9.16) · [Все версии](https://github.com/Crunchik/SlimeRancherMultiplayer/releases)
 
-Для совместной игры обоим нужен EXE версии 0.9.15 и одинаковый набор модов. Статистика соединения доступна в **F8 → Настройки → Показать статистику**.
+Для совместной игры обоим нужен EXE версии 0.9.16 и одинаковый набор модов. Статистика соединения доступна в **F8 → Настройки → Показать статистику**.
 
-![Главное окно лаунчера Slime Rancher Multiplayer](Documentation/images/launcher-0.9.15-rounded.png)
+![Главное окно лаунчера Slime Rancher Multiplayer](Documentation/images/launcher-0.9.9-rounded.png)
 
 ## Как начать играть вдвоём
 

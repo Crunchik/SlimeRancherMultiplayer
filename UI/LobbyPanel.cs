@@ -410,7 +410,7 @@ namespace SlimeRancherMultiplayer
                         Pitch=6, Flags=PoseFlags.Grounded|PoseFlags.Vacuuming };
                     previewAvatar.Apply(previewPose,modelTime);
                     EntityMirrors.CreateVisual(smokeHen,Identifiable.Id.HEN).transform.SetPositionAndRotation(
-                        center - eye.right*0.88f,Quaternion.Euler(0,eye.eulerAngles.y+158,0));
+                        center - eye.right*.68f - eye.forward*1.35f - Vector3.up*.39f,Quaternion.Euler(0,eye.eulerAngles.y+158,0));
                     EntityMirrors.CreateVisual(testSlime,Identifiable.Id.PINK_SLIME).transform.SetPositionAndRotation(
                         center - eye.right*1.96f,Quaternion.Euler(0,eye.eulerAngles.y+185,0));
                     if (localPreview) MultiplayerProfile.SmokeInput = true;
@@ -841,6 +841,24 @@ namespace SlimeRancherMultiplayer
             var point=testSlime.transform.position;
             var food=SRBehaviour.InstantiateActor(GameContext.Instance.LookupDirector.GetPrefab(carrot),
                 scene.RegionRegistry.GetCurrentRegionSetId(),point+Vector3.up,Quaternion.identity);
+            var crop = (MonomiPark.SlimeRancher.DataModel.ProduceModel)scene.GameModel.AllActors()[Identifiable.GetActorId(food)];
+            var body = food.GetComponent<Rigidbody>();
+            var vac = food.GetComponent<Vacuumable>();
+            var initial = crop.state;
+            body.isKinematic = true;
+            crop.state = ResourceCycle.State.RIPE;
+            var harvest = new EntityMirrors();
+            if (!harvest.Pull(scene, crop.actorId, food.transform.position + Vector3.up, null))
+                throw new Exception("Ripe carrot pull denied");
+            vac.Pending = false;
+            harvest.ExpireHarvests(Time.realtimeSinceStartup + .05f);
+            if (!vac.Pending) throw new Exception("Carrot pull lost between requests");
+            vac.Pending = false;
+            harvest.ExpireHarvests(Time.realtimeSinceStartup + 1f);
+            if (vac.Pending) throw new Exception("Stale carrot pull renewed");
+            body.isKinematic = false;
+            crop.state = initial;
+            Debug.Log("[SRMP SMOKE] ripe carrot pull sustained and expired");
             var prior=new HashSet<long>(scene.GameModel.AllActors().Keys);
             HarmonyLib.AccessTools.Method(typeof(SlimeEat),"EatAndProduce").Invoke(eat,new object[]{food,meals[0],false,true,false});
             bool produced=false;
