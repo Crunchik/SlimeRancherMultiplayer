@@ -15,6 +15,7 @@ namespace SlimeRancherMultiplayer
         private static readonly System.Reflection.FieldInfo PlotModelField = AccessTools.Field(typeof(LandPlot), "model");
         private static readonly System.Reflection.FieldInfo SiloCatcherStorageField = AccessTools.Field(typeof(SiloCatcher), "storageSilo");
         private static readonly System.Reflection.FieldInfo SiloStorageModelField = AccessTools.Field(typeof(SiloStorage), "model");
+        private static readonly System.Reflection.FieldInfo FeederModelField = AccessTools.Field(typeof(SlimeFeeder), "model");
         private static readonly System.Reflection.FieldInfo DoorUiDoor = AccessTools.Field(typeof(AccessDoorUI), "door");
         private static readonly System.Reflection.FieldInfo PlotUiActivator = AccessTools.Field(typeof(LandPlotUI), "activator");
         private static readonly System.Reflection.FieldInfo DoorPurchaseField = AccessTools.Field(typeof(AccessDoor), "doorPurchase");
@@ -26,12 +27,16 @@ namespace SlimeRancherMultiplayer
         private readonly HashSet<int> sentPedia = new HashSet<int>();
         private readonly Dictionary<int, int> sentProgress = new Dictionary<int, int>();
         private readonly Dictionary<string, ulong> sentPlotSlots = new Dictionary<string, ulong>();
+        private readonly Dictionary<string, byte> sentFeederSpeed = new Dictionary<string, byte>();
+        private readonly Dictionary<string, int> sentGadgets = new Dictionary<string, int>();
 
         private readonly Dictionary<string, byte> pendingPods = new Dictionary<string, byte>();
         private readonly Dictionary<string, byte> pendingSwitches = new Dictionary<string, byte>();
         private readonly Dictionary<string, byte> pendingSlots = new Dictionary<string, byte>();
         private readonly Dictionary<string, byte> pendingOases = new Dictionary<string, byte>();
         private readonly Dictionary<string, WorldSyncFrame> pendingPlotSlots = new Dictionary<string, WorldSyncFrame>();
+        private readonly Dictionary<string, byte> pendingFeederSpeed = new Dictionary<string, byte>();
+        private readonly Dictionary<string, int> pendingGadgets = new Dictionary<string, int>();
         private readonly List<string> applied = new List<string>();
 
         internal void Reset()
@@ -43,11 +48,15 @@ namespace SlimeRancherMultiplayer
             sentPedia.Clear();
             sentProgress.Clear();
             sentPlotSlots.Clear();
+            sentFeederSpeed.Clear();
+            sentGadgets.Clear();
             pendingPods.Clear();
             pendingSwitches.Clear();
             pendingSlots.Clear();
             pendingOases.Clear();
             pendingPlotSlots.Clear();
+            pendingFeederSpeed.Clear();
+            pendingGadgets.Clear();
             applied.Clear();
         }
 
@@ -160,6 +169,28 @@ namespace SlimeRancherMultiplayer
                         if (pkt != null) transport.SendWorldSync(pkt);
                     }
                 }
+                if (plot.Value.upgrades != null && plot.Value.upgrades.Contains(LandPlot.Upgrade.FEEDER))
+                {
+                    byte spd = (byte)Mathf.Clamp((int)plot.Value.feederCycleSpeed, 0, 2);
+                    byte prevSpd;
+                    if (refresh || !sentFeederSpeed.TryGetValue(plot.Key, out prevSpd) || prevSpd != spd)
+                    {
+                        sentFeederSpeed[plot.Key] = spd;
+                        byte[] pkt = new WorldSyncFrame { Session = session, Action = WorldSyncAction.PlotFeederSpeed, Location = plot.Key, State = spd }.Encode();
+                        if (pkt != null) transport.SendWorldSync(pkt);
+                    }
+                }
+            }
+            // Sync placed Slime Science Gadgets (Teleporters, Extractors, Warp Depots, Hydro Turrets, etc.).
+            foreach (var entry in scene.GameModel.AllGadgetSites())
+            {
+                if (entry.Value == null) continue;
+                int gid = entry.Value.attached == null ? 0 : (int)entry.Value.attached.ident;
+                int prev;
+                if (!refresh && sentGadgets.TryGetValue(entry.Key, out prev) && prev == gid) continue;
+                sentGadgets[entry.Key] = gid;
+                byte[] pkt = new WorldSyncFrame { Session = session, Action = WorldSyncAction.GadgetSite, Location = entry.Key, Value = gid }.Encode();
+                if (pkt != null) transport.SendWorldSync(pkt);
             }
         }
 
@@ -237,6 +268,18 @@ namespace SlimeRancherMultiplayer
                         if (pkt != null) transport.SendWorldSyncTo(steamId, pkt);
                     }
                 }
+                if (plot.Value.upgrades != null && plot.Value.upgrades.Contains(LandPlot.Upgrade.FEEDER))
+                {
+                    byte spd = (byte)Mathf.Clamp((int)plot.Value.feederCycleSpeed, 0, 2);
+                    byte[] pkt = new WorldSyncFrame { Session = session, Action = WorldSyncAction.PlotFeederSpeed, Location = plot.Key, State = spd }.Encode();
+                    if (pkt != null) transport.SendWorldSyncTo(steamId, pkt);
+                }
+            }
+            foreach (var entry in scene.GameModel.AllGadgetSites())
+            {
+                if (entry.Value == null || entry.Value.attached == null) continue;
+                byte[] pkt = new WorldSyncFrame { Session = session, Action = WorldSyncAction.GadgetSite, Location = entry.Key, Value = (int)entry.Value.attached.ident }.Encode();
+                if (pkt != null) transport.SendWorldSyncTo(steamId, pkt);
             }
         }
 
@@ -286,6 +329,14 @@ namespace SlimeRancherMultiplayer
                 case WorldSyncAction.DupeSetting:
                     RanchSession.ApplyRemoteDupeSetting(frame.State == 1);
                     break;
+                case WorldSyncAction.PlotFeederSpeed:
+                    if (!ApplyFeederSpeed(scene, frame.Location, frame.State)) pendingFeederSpeed[frame.Location] = frame.State;
+                    else pendingFeederSpeed.Remove(frame.Location);
+                    break;
+                case WorldSyncAction.GadgetSite:
+                    if (!ApplyGadgetSite(scene, frame.Location, frame.Value)) pendingGadgets[frame.Location] = frame.Value;
+                    else pendingGadgets.Remove(frame.Location);
+                    break;
             }
         }
 
@@ -296,6 +347,7 @@ namespace SlimeRancherMultiplayer
             FlushMap(pendingSwitches, (k, v) => ApplySwitch(scene, k, v));
             FlushMap(pendingSlots, (k, v) => ApplySlot(scene, k, v));
             FlushMap(pendingOases, (k, v) => ApplyOasis(scene, k, v));
+            FlushMap(pendingFeederSpeed, (k, v) => ApplyFeederSpeed(scene, k, v));
             if (pendingPlotSlots.Count > 0)
             {
                 applied.Clear();
@@ -303,6 +355,50 @@ namespace SlimeRancherMultiplayer
                     if (ApplyPlotSlot(scene, entry.Value)) applied.Add(entry.Key);
                 foreach (string key in applied) pendingPlotSlots.Remove(key);
             }
+            if (pendingGadgets.Count > 0)
+            {
+                applied.Clear();
+                foreach (var entry in pendingGadgets)
+                    if (ApplyGadgetSite(scene, entry.Key, entry.Value)) applied.Add(entry.Key);
+                foreach (string key in applied) pendingGadgets.Remove(key);
+            }
+        }
+
+        private static bool ApplyFeederSpeed(SceneContext scene, string location, byte speed)
+        {
+            LandPlotModel plot = scene.GameModel.GetLandPlotModel(location);
+            if (!RanchPlots.IsLoaded(plot)) return false;
+            var desired = (SlimeFeeder.FeedSpeed)Mathf.Clamp(speed, 0, 2);
+            if (plot.feederCycleSpeed == desired) return true;
+            plot.feederCycleSpeed = desired;
+            var root = AccessTools.Field(typeof(LandPlotModel), "gameObj").GetValue(plot) as GameObject;
+            var feeder = root == null ? null : root.GetComponentInChildren<SlimeFeeder>();
+            if (feeder != null) feeder.SetFeederSpeed(desired);
+            return true;
+        }
+
+        private static bool ApplyGadgetSite(SceneContext scene, string siteId, int gadgetCode)
+        {
+            GadgetSiteModel site;
+            if (!scene.GameModel.AllGadgetSites().TryGetValue(siteId, out site) || site == null) return false;
+            if (site.transform == null || !site.transform.gameObject.activeInHierarchy) return false;
+            var desired = gadgetCode <= 0 ? Gadget.Id.NONE : (Gadget.Id)gadgetCode;
+            var current = site.attached == null ? Gadget.Id.NONE : site.attached.ident;
+            if (current == desired) return true;
+            var siteComp = site.transform.GetComponent<GadgetSite>();
+            if (current != Gadget.Id.NONE)
+            {
+                if (siteComp != null) siteComp.DestroyAttached();
+                else if (site.attached != null && site.attached.transform != null)
+                    scene.GameModel.DestroyGadgetModel(siteId, site.attached.transform.gameObject);
+            }
+            if (desired == Gadget.Id.NONE) return true;
+            var lookup = GameContext.Instance == null ? null : GameContext.Instance.LookupDirector;
+            if (lookup == null || !lookup.HasGadgetDefinition(desired)) return false;
+            var def = lookup.GetGadgetDefinition(desired);
+            if (def == null || def.prefab == null) return false;
+            scene.GameModel.InstantiateGadget(def.prefab, site);
+            return true;
         }
 
         private static bool ApplyPlotSlot(SceneContext scene, WorldSyncFrame frame)
@@ -488,8 +584,36 @@ namespace SlimeRancherMultiplayer
                     plot.NotifyParticipants();
                     return true;
                 }
+                case WorldSyncAction.RequestMapUnlock:
+                {
+                    if (!Enum.IsDefined(typeof(ZoneDirector.Zone), frame.Value)) return false;
+                    var zone = (ZoneDirector.Zone)frame.Value;
+                    if (scene.PlayerState.HasUnlockedMap(zone)) return false;
+                    scene.PlayerState.UnlockMap(zone);
+                    return true;
+                }
+                case WorldSyncAction.RequestFeederSpeed:
+                {
+                    LandPlotModel plot = scene.GameModel.GetLandPlotModel(frame.Location);
+                    if (!RanchPlots.IsLoaded(plot)) return false;
+                    var root = AccessTools.Field(typeof(LandPlotModel), "gameObj").GetValue(plot) as GameObject;
+                    var feeder = root == null ? null : root.GetComponentInChildren<SlimeFeeder>();
+                    if (feeder == null) return false;
+                    feeder.StepFeederSpeed();
+                    return true;
+                }
             }
             return false;
+        }
+
+        internal static string FindFeederPlotKey(SceneContext scene, SlimeFeeder feeder)
+        {
+            if (scene == null || scene.GameModel == null || feeder == null || FeederModelField == null) return null;
+            var model = FeederModelField.GetValue(feeder) as LandPlotModel;
+            if (model == null) return null;
+            foreach (var entry in scene.GameModel.AllLandPlots())
+                if (entry.Value == model) return entry.Key;
+            return null;
         }
 
         internal bool HandleGuestPlotTake(SceneContext scene, WorldSyncFrame frame, GuestBag bag)

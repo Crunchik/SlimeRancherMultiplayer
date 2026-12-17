@@ -342,7 +342,13 @@ internal static class LobbyProtocolTests
         Check(WorldSyncFrame.TryDecode(takeSlot.Encode(), true, out synced) && synced.Action == WorldSyncAction.RequestPlotTake && synced.State == 0x12, "plort collector take request round trip");
         var plotReq = new WorldSyncFrame { Session = 7, Action = WorldSyncAction.RequestPlotBuy, Location = "plot01", State = 2, Extra = 250 };
         Check(WorldSyncFrame.TryDecode(plotReq.Encode(), true, out synced) && synced.Action == WorldSyncAction.RequestPlotBuy && synced.State == 2 && synced.Extra == 250, "world sync client plot buy round trip");
-        Console.WriteLine("PASS 53 world and actor protocol checks");
+        var gadget = new WorldSyncFrame { Session = 7, Action = WorldSyncAction.GadgetSite, Location = "site01", Value = 100 };
+        Check(WorldSyncFrame.TryDecode(gadget.Encode(), false, out synced) && synced.Action == WorldSyncAction.GadgetSite && synced.Value == 100, "gadget site sync round trip");
+        var mapReq = new WorldSyncFrame { Session = 7, Action = WorldSyncAction.RequestMapUnlock, Value = 3 };
+        Check(WorldSyncFrame.TryDecode(mapReq.Encode(), true, out synced) && synced.Action == WorldSyncAction.RequestMapUnlock && synced.Value == 3, "guest map unlock request round trip");
+        var feederSpd = new WorldSyncFrame { Session = 7, Action = WorldSyncAction.PlotFeederSpeed, Location = "plot01", State = 2 };
+        Check(WorldSyncFrame.TryDecode(feederSpd.Encode(), false, out synced) && synced.Action == WorldSyncAction.PlotFeederSpeed && synced.State == 2, "feeder speed sync round trip");
+        Console.WriteLine("PASS 56 world and actor protocol checks");
     }
 
     private static void CheckChatFrames()

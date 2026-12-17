@@ -465,6 +465,7 @@ namespace SlimeRancherMultiplayer
                 doors.SendChanged(scene, transport, session, refreshDoors);
                 worldSync.SendChanged(scene, transport, session, refreshDoors);
                 SendGordoBursts(scene, 0, refreshDoors);
+                CollectNearbyKeysForGuests(scene);
                 if(refreshDoors)nextDoorRefresh=now+15f;
                 int currency = scene.PlayerState != null ? scene.PlayerState.GetCurrency() : -1;
                 if (currency >= 0 && (currency != lastCurrency || now >= nextCurrencyRefresh))
@@ -1158,6 +1159,50 @@ namespace SlimeRancherMultiplayer
             if (!AllowDupe || active == null || !active.IsRunning) return true;
             __result = true;
             return false;
+        }
+
+        internal static bool GuestUnlockMap(ZoneDirector.Zone __0)
+        {
+            if (!GuestVacuumActive) return true;
+            var guest = guestSession;
+            if (guest == null || !guest.link.IsSynchronized) return false;
+            byte[] pkt = new WorldSyncFrame { Session = guest.session, Action = WorldSyncAction.RequestMapUnlock, Value = (int)__0 }.Encode();
+            if (pkt != null) guest.transport.SendWorldSync(pkt);
+            return false;
+        }
+
+        internal static bool GuestStepFeederSpeed(SlimeFeeder __instance)
+        {
+            if (!GuestVacuumActive) return true;
+            var guest = guestSession;
+            var scene = SceneContext.Instance;
+            if (guest == null || !guest.link.IsSynchronized || scene == null) return false;
+            string key = RanchWorldSync.FindFeederPlotKey(scene, __instance);
+            if (string.IsNullOrEmpty(key)) return false;
+            byte[] pkt = new WorldSyncFrame { Session = guest.session, Action = WorldSyncAction.RequestFeederSpeed, Location = key }.Encode();
+            if (pkt != null) guest.transport.SendWorldSync(pkt);
+            return false;
+        }
+
+        private void CollectNearbyKeysForGuests(SceneContext scene)
+        {
+            if (scene == null || scene.PlayerState == null || SlimeKey.allKeys == null || SlimeKey.allKeys.Count == 0) return;
+            for (int i = SlimeKey.allKeys.Count - 1; i >= 0; i--)
+            {
+                var key = SlimeKey.allKeys[i];
+                if (key == null || !key.gameObject.activeInHierarchy) continue;
+                Vector3 keyPos = key.transform.position;
+                bool touched = false;
+                foreach (var avatar in avatars.Values)
+                {
+                    if (!avatar.Here) continue;
+                    if ((avatar.Position + Vector3.up - keyPos).sqrMagnitude <= 7.84f) { touched = true; break; }
+                }
+                if (!touched) continue;
+                scene.PlayerState.AddKey();
+                if (key.pickupFX != null) SRBehaviour.SpawnAndPlayFX(key.pickupFX, keyPos, Quaternion.identity);
+                UnityEngine.Object.Destroy(key.gameObject);
+            }
         }
 
         internal static bool GuestDoorUnlock(AccessDoorUI __instance)

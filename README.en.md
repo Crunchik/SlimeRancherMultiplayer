@@ -1,6 +1,13 @@
-# Slime Rancher Multiplayer 0.9.24
+# Slime Rancher Multiplayer 0.9.25
 
-A network ranch preview for the original Slime Rancher. **F8** contains Ranch, Players, Chat and Settings pages. The build replicates player movement and the host's clock, shows nearby host actors (slimes, largos, chickens, crates, toys, echoes, ornaments, crops, plorts), and applies the host's plots, upgrades, plort collectors/silos/feeders, doors, pods, switches, puzzle slots, oases, Slimepedia, and world progress. Guests can pull and shoot items, carry and launch largos/crates/toys, collect and spray water, trigger pulse wave, and interact with gates, pods, switches, and ranch plots. The host applies the physics.
+A network ranch preview for the original Slime Rancher. **F8** contains Ranch, Players, Chat and Settings pages. Supports full co-op playthrough from the Ranch to the Glass Desert: slimes, largos, breakable crates, toys, water, plort collectors/silos/feeders, gordos & keys, gates, pods, switches, puzzle slots, oases, map nodes, placed Slime Science gadgets, Slimepedia, and world progress.
+
+## Changes in 0.9.25
+
+- Co-op Slime Key collection: when a guest walks up to a dropped Gordo `SlimeKey`, the host collects it for the team and syncs it immediately.
+- Guest zone map node unlocks (`PlayerState.UnlockMap`) now sync authoritatively to the host and all players.
+- Synchronized placed Slime Science gadgets (`AllGadgetSites`: teleporters, extractors, hydro turrets, warp depots, decorations).
+- Two-way sync for corral Auto-Feeder speed (`SlimeFeeder`).
 
 ## Changes in 0.9.24
 
@@ -41,7 +48,7 @@ Both players must use the same EXE. Protocol `srmp/14` requires the same version
 ## Install
 
 1. Install the original Windows Steam game. Build `20421381` was used for development.
-2. Each player opens the `0.9.24` version of `SlimeRancherMultiplayer-0.9.24.exe`. Press **Играть** in the Russian launcher. The launcher downloads SRML, creates a separate game copy, and uses `%LOCALAPPDATA%\SlimeRancherMultiplayer\multiplayer-profile` for mod saves.
+2. Each player opens the `0.9.25` version of `SlimeRancherMultiplayer-0.9.25.exe`. Press **Играть** in the Russian launcher. The launcher downloads SRML, creates a separate game copy, and uses `%LOCALAPPDATA%\SlimeRancherMultiplayer\multiplayer-profile` for mod saves.
 3. First launch needs about 2 GB on the system drive. Use the same EXE for subsequent launches. Manual installation requires [SRML 0.2.1c](https://github.com/SlimeRancherModding/SRML/releases/tag/v0.2.1), the mod folder under `SRML/Mods`, and a separate profile path with `-srmp-profile`.
 
 ## Mods

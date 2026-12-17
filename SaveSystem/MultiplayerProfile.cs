@@ -47,6 +47,10 @@ namespace SlimeRancherMultiplayer
                 prefix: new HarmonyMethod(AccessTools.Method(typeof(RanchSession), "AllowKeyTrigger")));
             harmony.Patch(AccessTools.Method(typeof(PlayerState), "SpendKey"),
                 prefix: new HarmonyMethod(AccessTools.Method(typeof(RanchSession), "AllowSpendKey")));
+            harmony.Patch(AccessTools.Method(typeof(PlayerState), "UnlockMap"),
+                prefix: new HarmonyMethod(AccessTools.Method(typeof(RanchSession), "GuestUnlockMap")));
+            harmony.Patch(AccessTools.Method(typeof(SlimeFeeder), "StepFeederSpeed"),
+                prefix: new HarmonyMethod(AccessTools.Method(typeof(RanchSession), "GuestStepFeederSpeed")));
             harmony.Patch(AccessTools.Method(typeof(AccessDoorUI), "UnlockDoor"),
                 prefix: new HarmonyMethod(AccessTools.Method(typeof(RanchSession), "GuestDoorUnlock")));
             harmony.Patch(AccessTools.Method(typeof(TreasurePod), "Activate"),
