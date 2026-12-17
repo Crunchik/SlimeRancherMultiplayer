@@ -31,6 +31,7 @@ namespace SlimeRancherMultiplayer
             private Vector3 pullVisualOffset;
             internal Vector3 LaunchPos, LaunchVel;
             internal float LaunchStarted, LaunchUntil;
+            internal float LaunchCooldownUntil, NoCollideUntil;
             internal uint Sequence;
             internal bool Slime, Bird, Large, PullBlocked;
             internal SlimeSounds Sounds;
@@ -189,8 +190,16 @@ namespace SlimeRancherMultiplayer
                     facing *= Quaternion.Euler(0, 0, Mathf.Sin(Step) * Activity * 5.5f);
                 }
                 Root.transform.SetPositionAndRotation(point, facing);
-                if(Hull!=null)Hull.Move();
-                if (Touch != null && (now - LastUpdate > .8f || isLockedHold)) Touch.SetBlocked(true);
+                bool suppressCollision = isLockedHold || (Large && pulling) || now < NoCollideUntil;
+                if (isLockedHold || (Large && pulling))
+                    NoCollideUntil = Mathf.Max(NoCollideUntil, now + .35f);
+                if (Hull != null)
+                {
+                    Hull.Move();
+                    if (Hull.Shape != null && Hull.Shape.enabled == suppressCollision)
+                        Hull.Shape.enabled = !suppressCollision;
+                }
+                if (Touch != null && (now - LastUpdate > .8f || suppressCollision)) Touch.SetBlocked(true);
             }
 
             private void AnimateSlime(float now, float dt, Vector3 listener, Vector3 point,
@@ -401,7 +410,7 @@ namespace SlimeRancherMultiplayer
             foreach (var pair in mirrors)
             {
                 Mirror mirror = pair.Value;
-                if (mirror.Root == null || mirror.PullBlocked) continue;
+                if (mirror.Root == null || mirror.PullBlocked || now < mirror.LaunchCooldownUntil) continue;
                 var kind = (Identifiable.Id)mirror.Species;
                 if (Identifiable.IsLiquid(kind)) continue;
                 bool large = mirror.Large;
@@ -558,10 +567,11 @@ namespace SlimeRancherMultiplayer
             var vac = actor.GetComponent<Vacuumable>();
             if (body == null || vac == null || body.isKinematic || vac.isHeld() || vac.isCaptive()) return false;
             Vector3 eye = requester.Position + Vector3.up * 1.55f;
-            if ((actor.position - eye).sqrMagnitude > 20.25f) return false;
+            if ((actor.position - eye).sqrMagnitude > 30.25f) return false;
             vac.PreventCaptureFor(.45f);
             vac.Launch(Vacuumable.LaunchSource.PLAYER);
-            body.velocity = direction.normalized * speed;
+            body.WakeUp();
+            body.velocity = direction.normalized * Mathf.Clamp(speed, 22f, 35f);
             return true;
         }
 
@@ -1129,6 +1139,7 @@ namespace SlimeRancherMultiplayer
             {
                 mirror.HeldLock = false;
                 mirror.PulledUntil = 0f;
+                mirror.NoCollideUntil = Mathf.Max(mirror.NoCollideUntil, Time.realtimeSinceStartup + .45f);
             }
             if (ActiveHeldLarge == id)
             {
@@ -1147,7 +1158,9 @@ namespace SlimeRancherMultiplayer
                 mirror.LaunchPos = mirror.Root.transform.position;
                 mirror.LaunchVel = direction.normalized * speed;
                 mirror.LaunchStarted = now;
-                mirror.LaunchUntil = now + .18f;
+                mirror.LaunchUntil = now + .22f;
+                mirror.LaunchCooldownUntil = now + .55f;
+                mirror.NoCollideUntil = Mathf.Max(mirror.NoCollideUntil, now + .55f);
             }
             if (ActiveHeldLarge == id)
             {

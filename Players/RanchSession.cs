@@ -521,7 +521,7 @@ namespace SlimeRancherMultiplayer
                         if (anim != null) anim.SetBool((int)AnimHoldingIdField.GetValue(vac), holdingLarge);
                     }
                 }
-                if (SRInput.Actions.attack.WasPressed && (entities.ActiveHeldLarge != 0 || (lastHeldId != 0 && now - lastHeldAt < .16f)))
+                if (SRInput.Actions.attack.WasPressed && (entities.ActiveHeldLarge != 0 || (lastHeldId != 0 && now - lastHeldAt < .35f)))
                 {
                     TryLaunchHeld(vac);
                 }
@@ -948,14 +948,15 @@ namespace SlimeRancherMultiplayer
         {
             if (Camera.main == null || MenuOpen || !link.IsSynchronized) return false;
             float now = Time.realtimeSinceStartup;
-            long target = entities.ActiveHeldLarge != 0 ? entities.ActiveHeldLarge : (now - lastHeldAt < .16f ? lastHeldId : 0);
+            long target = entities.ActiveHeldLarge != 0 ? entities.ActiveHeldLarge : (now - lastHeldAt < .35f ? lastHeldId : 0);
             if (target == 0) return false;
             Vector3 aim = Camera.main.transform.forward.normalized;
             float speed = vac != null && vac.ejectSpeed > 1f ? vac.ejectSpeed : 24f;
             entities.BeginLocalLaunch(target, aim, speed, now);
             lastHeldId = 0;
             lastHeldAt = 0f;
-            largoUntil = now + .18f;
+            largoUntil = now + .22f;
+            nextPull = Mathf.Max(nextPull, now + .25f);
             transport.SendWorld(new WorldFrame
             {
                 Kind = WorldMessage.LaunchHeld,

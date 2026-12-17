@@ -60,11 +60,8 @@ namespace SlimeRancherMultiplayer
             EndHold();
             vac.PreventCaptureFor(.45f);
             vac.Launch(Vacuumable.LaunchSource.PLAYER);
-            Vector3 eye = owner.Position + Vector3.up * 1.55f;
-            Vector3 safePos = ClampToWorld(eye, direction, holdDist);
-            if ((body.position - eye).sqrMagnitude < 16f)
-                body.MovePosition(Vector3.Lerp(body.position, safePos, 0.5f));
-            body.velocity = direction * Mathf.Clamp(speed, 18f, 35f);
+            body.WakeUp();
+            body.velocity = direction * Mathf.Clamp(speed, 22f, 35f);
             body.angularVelocity = Vector3.zero;
             Destroy(this);
             return true;
