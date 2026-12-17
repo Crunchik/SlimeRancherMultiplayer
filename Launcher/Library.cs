@@ -29,7 +29,7 @@ internal static partial class Launcher
     internal sealed class Library
     {
         internal readonly string Cache, Shelf, Profile, Backups;
-        internal bool Windowed, Safe, CloseOnPlay, Still;
+        internal bool Windowed, Safe, CloseOnPlay, Still, Potato;
         private string Options { get { return Path.Combine(Cache, "preferences.txt"); } }
         internal Library(string cache)
         {
@@ -39,11 +39,11 @@ internal static partial class Launcher
             Profile = Path.Combine(Directory.GetParent(cache).FullName, "multiplayer-profile");
             Backups = Path.Combine(cache, "backups");
             string flags = File.Exists(Options) ? File.ReadAllText(Options) : "";
-            Still = flags.Contains("still"); Windowed = flags.Contains("window"); Safe = flags.Contains("safe"); CloseOnPlay = flags.Contains("close");
+            Still = flags.Contains("still"); Windowed = flags.Contains("window"); Safe = flags.Contains("safe"); CloseOnPlay = flags.Contains("close"); Potato = flags.Contains("potato");
         }
         internal void Save()
         {
-            File.WriteAllText(Options, (Windowed ? "window " : "") + (Safe ? "safe " : "") + (CloseOnPlay ? "close " : "") + (Still ? "still" : ""));
+            File.WriteAllText(Options, (Windowed ? "window " : "") + (Safe ? "safe " : "") + (CloseOnPlay ? "close " : "") + (Still ? "still " : "") + (Potato ? "potato" : ""));
         }
         internal string[] Files { get { return Directory.GetFiles(Shelf, "*.dll").OrderBy(f => f,StringComparer.OrdinalIgnoreCase).ToArray(); } }
         internal static bool Enabled(string f) { return !File.Exists(f+".off"); }

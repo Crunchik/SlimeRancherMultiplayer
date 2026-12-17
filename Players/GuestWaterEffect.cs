@@ -11,6 +11,7 @@ namespace SlimeRancherMultiplayer
         private Vector3 velocity;
         private float expiresAt;
         private GameObject splashPrefab;
+        private Material ownedMaterial;
         private bool splashed;
 
         internal static void Spawn(Vector3 origin, Vector3 vel, Identifiable.Id liquidId)
@@ -58,23 +59,30 @@ namespace SlimeRancherMultiplayer
                 finally { Destroy(staging); }
             }
 
+            Material createdMat = null;
             if (!copiedVisual)
             {
                 var drop = GameObject.CreatePrimitive(PrimitiveType.Sphere);
                 Destroy(drop.GetComponent<Collider>());
                 drop.transform.SetParent(root.transform, false);
                 drop.transform.localScale = Vector3.one * 0.24f;
-                var mat = new Material(drop.GetComponent<MeshRenderer>().sharedMaterial);
-                mat.color = liquidId == Identifiable.Id.MAGIC_WATER_LIQUID
+                createdMat = new Material(drop.GetComponent<MeshRenderer>().sharedMaterial);
+                createdMat.color = liquidId == Identifiable.Id.MAGIC_WATER_LIQUID
                     ? new Color(0.52f, 0.94f, 1f, 0.9f)
                     : new Color(0.22f, 0.72f, 0.98f, 0.85f);
-                drop.GetComponent<MeshRenderer>().sharedMaterial = mat;
+                drop.GetComponent<MeshRenderer>().sharedMaterial = createdMat;
             }
 
             var fx = root.AddComponent<GuestWaterEffect>();
             fx.velocity = vel;
             fx.expiresAt = Time.realtimeSinceStartup + 2.2f;
             fx.splashPrefab = splash;
+            fx.ownedMaterial = createdMat;
+        }
+
+        private void OnDestroy()
+        {
+            if (ownedMaterial != null) Destroy(ownedMaterial);
         }
 
         private void Update()

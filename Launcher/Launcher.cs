@@ -108,6 +108,7 @@ internal static partial class Launcher
                 };
                 launch.Arguments += " -srmp-pack " + pack;
                 if (library.Windowed) launch.Arguments += " -screen-fullscreen 0 -screen-width 1280 -screen-height 720";
+                if (library.Potato) launch.Arguments += " -srmp-potato";
                 if (mode == "--smoke")
                 {
                     launch.Arguments += " -batchmode -nographics -srmp-smoke-lobbies -srmp-smoke-world -logFile \"" + Path.Combine(cache, "launcher-smoke.log") + "\"";

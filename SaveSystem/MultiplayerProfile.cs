@@ -65,6 +65,29 @@ namespace SlimeRancherMultiplayer
                 prefix: new HarmonyMethod(AccessTools.Method(typeof(RanchSession), "GuestUpgradePlot")));
             harmony.Patch(AccessTools.Method(typeof(LandPlotUI), "Replace"),
                 prefix: new HarmonyMethod(AccessTools.Method(typeof(RanchSession), "GuestReplacePlot")));
+            if (Array.IndexOf(args, "-srmp-potato") >= 0)
+            {
+                harmony.Patch(AccessTools.Method(typeof(Identifiable), "GetName", new[] { typeof(Identifiable.Id), typeof(bool) }),
+                    postfix: new HarmonyMethod(AccessTools.Method(typeof(MultiplayerProfile), "PotatoName")));
+                harmony.Patch(AccessTools.Method(typeof(MessageBundle), "GetResourceString", new[] { typeof(string), typeof(bool) }),
+                    postfix: new HarmonyMethod(AccessTools.Method(typeof(MultiplayerProfile), "PotatoResource")));
+            }
+        }
+
+        private static string PotatoWord()
+        {
+            var dir = GameContext.Instance == null ? null : GameContext.Instance.MessageDirector;
+            return dir != null && dir.GetCultureLang() == MessageDirector.Lang.RU ? "Картошка" : "Potato";
+        }
+
+        private static void PotatoName(Identifiable.Id id, ref string __result)
+        {
+            if (id == Identifiable.Id.CARROT_VEGGIE) __result = PotatoWord();
+        }
+
+        private static void PotatoResource(string key, ref string __result)
+        {
+            if (key == "l.carrot_veggie" || key == "t.carrot_veggie") __result = PotatoWord();
         }
 
         private static readonly System.Reflection.FieldInfo mode = AccessTools.Field(typeof(WeaponVacuum), "vacMode");

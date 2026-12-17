@@ -525,10 +525,10 @@ internal static partial class Launcher
                 g.SmoothingMode=SmoothingMode.AntiAlias;
                 using(var shape=Round(Width-1,Height-1,15))
                 using(var fill=new SolidBrush(White))g.FillPath(fill,shape);
-                TextRenderer.DrawText(g,Text,Font,new Rectangle(15,6,Width-90,30),Ink,TextFormatFlags.Left|TextFormatFlags.VerticalCenter|TextFormatFlags.EndEllipsis);
-                using(var hint=new Font("Segoe UI",15,GraphicsUnit.Pixel))
-                    TextRenderer.DrawText(g,Hint,hint,new Rectangle(15,34,Width-90,26),Secondary,TextFormatFlags.Left|TextFormatFlags.VerticalCenter);
-                g.TranslateTransform(Width-68,20);
+                TextRenderer.DrawText(g,Text,Font,new Rectangle(15,4,Width-90,28),Ink,TextFormatFlags.Left|TextFormatFlags.VerticalCenter|TextFormatFlags.EndEllipsis);
+                using(var hint=new Font("Segoe UI",14,GraphicsUnit.Pixel))
+                    TextRenderer.DrawText(g,Hint,hint,new Rectangle(15,31,Width-90,24),Secondary,TextFormatFlags.Left|TextFormatFlags.VerticalCenter|TextFormatFlags.EndEllipsis);
+                g.TranslateTransform(Width-68,16);
                 using(var path=Round(52,28,14))
                 using(var brush=new SolidBrush(Checked?Pine:Secondary))
                 {
@@ -541,20 +541,21 @@ internal static partial class Launcher
 
         void Option(string title,string hint,int y,bool initial,Action<bool> update)
         {
-            var check=new Toggle{Text=title,Hint=hint,Checked=initial,ForeColor=Ink,Font=new Font("Segoe UI Semibold",18,GraphicsUnit.Pixel)};
-            check.SetBounds(14,y,528,65);
+            var check=new Toggle{Text=title,Hint=hint,Checked=initial,ForeColor=Ink,Font=new Font("Segoe UI Semibold",17,GraphicsUnit.Pixel)};
+            check.SetBounds(14,y,528,60);
             check.CheckedChanged+=delegate{try{update(check.Checked);library.Save();status.Text="Настройки сохранены";}catch(Exception e){Error(e);}};
             content.Controls.Add(check);
         }
         void Settings()
         {
             Heading("Настройки");
-            Option("Оконный режим","Запросить разрешение 1280 × 720",68,library.Windowed,b=>library.Windowed=b);
-            Option("Без дополнительных модов","Оставить включённым только мультиплеер",144,library.Safe,b=>library.Safe=b);
-            Option("Закрывать лаунчер","После запуска игры",220,library.CloseOnPlay,b=>library.CloseOnPlay=b);
-            Option("Анимация интерфейса","Переходы между разделами и анимация слайма",296,!library.Still,b=>{ library.Still=!b; UpdateMotion(); });
-            Add(content,"Открыть резервные копии",14,389,257,49,()=>Open(library.Backups));
-            Add(content,"Открыть папку модов",282,389,260,49,()=>Open(library.Shelf));
+            Option("Оконный режим","Запросить разрешение 1280 × 720",58,library.Windowed,b=>library.Windowed=b);
+            Option("Без дополнительных модов","Оставить включённым только мультиплеер",126,library.Safe,b=>library.Safe=b);
+            Option("Закрывать лаунчер","После запуска игры",194,library.CloseOnPlay,b=>library.CloseOnPlay=b);
+            Option("Анимация интерфейса","Переходы между разделами и анимация слайма",262,!library.Still,b=>{ library.Still=!b; UpdateMotion(); });
+            Option("Морковь как картошка","Переименовать морковь в картошку (без смены иконки)",330,library.Potato,b=>library.Potato=b);
+            Add(content,"Открыть резервные копии",14,406,257,48,()=>Open(library.Backups));
+            Add(content,"Открыть папку модов",282,406,260,48,()=>Open(library.Shelf));
             status.Text="Настройки сохраняются автоматически.";
         }
 
