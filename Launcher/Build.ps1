@@ -1,6 +1,6 @@
 param(
     [string]$ModPath = (Join-Path $PSScriptRoot '../dist/SlimeRancherMultiplayer'),
-    [string]$OutputPath = (Join-Path $PSScriptRoot '../../SlimeRancherMultiplayer-0.9.16.exe')
+    [string]$OutputPath = (Join-Path $PSScriptRoot '../../SlimeRancherMultiplayer-0.9.23.exe')
 )
 
 $ErrorActionPreference = 'Stop'
@@ -9,17 +9,28 @@ $mod = (Resolve-Path -LiteralPath $ModPath).Path
 $source = @(Get-ChildItem $PSScriptRoot -Filter '*.cs' | ForEach-Object { $_.FullName })
 $output = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputPath)
 $references = @('System.Windows.Forms.dll', 'System.Drawing.dll', 'System.IO.Compression.dll', 'System.IO.Compression.FileSystem.dll')
-$flags = @('/nologo', '/target:winexe', '/platform:x64', '/optimize+', '/warnaserror+', "/out:$output")
+$manifestFile = Join-Path $PSScriptRoot 'app.manifest'
+$flags = @('/nologo', '/target:winexe', '/platform:x64', '/optimize+', '/warnaserror+', "/win32manifest:$manifestFile", "/out:$output")
 $flags += @($references | ForEach-Object { "/reference:$_" })
-$decoder = Join-Path $PSScriptRoot 'Decoder'
-$reader = Join-Path ([IO.Path]::GetTempPath()) ("srmp-" + [guid]::NewGuid() + ".dll")
-& g++ -O2 -static -s -shared -fno-strict-aliasing "$decoder/read.cpp" "$decoder/bc3.cpp" "$decoder/unitycrunch.cpp" -o $reader
-if ($LASTEXITCODE) { throw "Icon reader compilation failed." }
-$flags += "/resource:$reader,reader", "/resource:$decoder/LICENSE,decoder-license"
 $flags += "/win32icon:$(Join-Path $PSScriptRoot '../UI/sunset.ico')"
-$flags += @("/resource:$(Join-Path $mod 'SlimeRancherMultiplayer.dll'),srmp.dll",
-    "/resource:$(Join-Path $mod 'modinfo.json'),modinfo.json")
-try { & $compiler @flags @source } finally { Remove-Item -LiteralPath $reader }
+
+# Package the mod assembly and metadata in a standard ZIP resource (no embedded raw PE or native DLL dropper).
+Add-Type -AssemblyName System.IO.Compression
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+$bundle = Join-Path ([IO.Path]::GetTempPath()) ("srmp-bundle-" + [guid]::NewGuid() + ".zip")
+try {
+    $zip = [System.IO.Compression.ZipFile]::Open($bundle, [System.IO.Compression.ZipArchiveMode]::Create)
+    try {
+        [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, (Join-Path $mod 'SlimeRancherMultiplayer.dll'), 'SlimeRancherMultiplayer.dll', [System.IO.Compression.CompressionLevel]::Optimal) | Out-Null
+        [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, (Join-Path $mod 'modinfo.json'), 'modinfo.json', [System.IO.Compression.CompressionLevel]::Optimal) | Out-Null
+    } finally {
+        $zip.Dispose()
+    }
+    $flags += "/resource:$bundle,modpack.zip"
+    & $compiler @flags @source
+} finally {
+    if (Test-Path -LiteralPath $bundle) { Remove-Item -LiteralPath $bundle -Force }
+}
 if ($LASTEXITCODE -ne 0) { throw "Launcher compilation failed ($LASTEXITCODE)." }
 $version = (Get-Content -LiteralPath (Join-Path $mod 'modinfo.json') -Raw | ConvertFrom-Json).version
 $hash = (Get-FileHash -LiteralPath $output -Algorithm SHA256).Hash

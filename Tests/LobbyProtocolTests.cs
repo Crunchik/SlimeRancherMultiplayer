@@ -48,6 +48,12 @@ internal static class LobbyProtocolTests
             && decoded.GordoBurst && decoded.Location == door.Location, "Gordo burst round trip");
         door.State = 1;
         Check(!DoorFrame.TryDecode(door.Encode(), out decoded), "invalid Gordo burst state rejected");
+        door.GordoBurst=false;
+        door.Feeding=true;
+        door.State=17;
+        Check(DoorFrame.TryDecode(door.Encode(),out decoded) && decoded.Feeding && !decoded.GordoBurst && decoded.State==17,"Gordo meals round trip");
+        door.State=0;
+        Check(!DoorFrame.TryDecode(door.Encode(),out decoded),"zero meals rejected");
         Console.WriteLine("PASS 6 ranch door and Gordo protocol checks");
     }
 
@@ -203,6 +209,8 @@ internal static class LobbyProtocolTests
         pose.Pitch = 95;
         Check(!WorldFrame.TryDecode(WorldFrame.Encode(pose), out restored), "out of bounds pitch rejected");
         pose.Pitch = 0;
+        pose.Flags = PoseFlags.Jetpack | PoseFlags.Vacuuming;
+        Check(WorldFrame.TryDecode(WorldFrame.Encode(pose),out restored) && restored.Flags == pose.Flags,"powered flight and suction round trip");
         pose.Flags = 64;
         Check(!WorldFrame.TryDecode(WorldFrame.Encode(pose), out restored), "unknown pose flags rejected");
         pose.Flags = PoseFlags.Grounded;
@@ -214,6 +222,17 @@ internal static class LobbyProtocolTests
         Check(WorldFrame.IsNewer(1, uint.MaxValue) && !WorldFrame.IsNewer(400, 401), "sequence wrap and stale data");
         var money = new WorldFrame { Kind = WorldMessage.Currency, Session = 2, Currency = 12450 };
         Check(WorldFrame.TryDecode(WorldFrame.Encode(money), out restored) && restored.Currency == 12450, "currency round trip");
+        money.Plorts=new short[]{1,2};
+        money.Prices=new float[]{23,57};
+        money.Previous=new float[]{31,42};
+        var table=WorldFrame.Encode(money);
+        Check(WorldFrame.TryDecode(table,out restored) && restored.Plorts[1]==2 && restored.Prices[1]==57 &&
+            restored.Previous[0]==31 && restored.Currency==12450,"market prices remain keyed");
+        Array.Resize(ref table,table.Length-1);
+        Check(!WorldFrame.TryDecode(table,out restored),"partial price row rejected");
+        money.Prices[0]=float.NaN;
+        Check(!WorldFrame.TryDecode(WorldFrame.Encode(money),out restored),"invalid market price rejected");
+        money.Prices[0]=23;
         money.Currency = -5;
         Check(!WorldFrame.TryDecode(WorldFrame.Encode(money), out restored), "negative currency rejected");
         var clock = new WorldFrame { Kind = WorldMessage.Clock, Session = 2, WorldTime = 32302.5 };
@@ -299,7 +318,23 @@ internal static class LobbyProtocolTests
         var corral = new WorldFrame { Kind = WorldMessage.TutorialCorral, Session = 1 };
         Check(WorldFrame.TryDecode(WorldFrame.Encode(corral), out tutorial) &&
             tutorial.Kind == corral.Kind, "guest tutorial corral round trip");
-        Console.WriteLine("PASS 41 world and actor protocol checks");
+        var launch = new WorldFrame { Kind = WorldMessage.LaunchHeld, Session = 1, Actor = 55, X = 0, Y = 0, Z = 1 };
+        Check(WorldFrame.TryDecode(WorldFrame.Encode(launch), out restored) && restored.Kind == WorldMessage.LaunchHeld && restored.Actor == 55, "held launch round trip");
+        launch.Z = 0;
+        Check(!WorldFrame.TryDecode(WorldFrame.Encode(launch), out restored), "zero launch direction rejected");
+        var drop = new WorldFrame { Kind = WorldMessage.DropHeld, Session = 1, Actor = 55 };
+        Check(WorldFrame.TryDecode(WorldFrame.Encode(drop), out restored) && restored.Kind == WorldMessage.DropHeld && restored.Actor == 55, "held drop round trip");
+        var burst = new WorldFrame { Kind = WorldMessage.AirBurst, Session = 1 };
+        Check(WorldFrame.TryDecode(WorldFrame.Encode(burst), out restored) && restored.Kind == WorldMessage.AirBurst, "air burst round trip");
+        var water = new WorldFrame { Kind = WorldMessage.TakeLiquid, Session = 1, Species = 48 };
+        Check(WorldFrame.TryDecode(WorldFrame.Encode(water), out restored) && restored.Kind == WorldMessage.TakeLiquid && restored.Species == 48, "liquid pickup round trip");
+        var pod = new WorldSyncFrame { Session = 7, Action = WorldSyncAction.PodState, Location = "pod01", State = 1 };
+        WorldSyncFrame synced;
+        Check(WorldSyncFrame.TryDecode(pod.Encode(), false, out synced) && synced.Action == WorldSyncAction.PodState && synced.Location == "pod01" && synced.State == 1, "world sync host pod round trip");
+        Check(!WorldSyncFrame.TryDecode(pod.Encode(), true, out synced), "client cannot spoof host world state");
+        var plotReq = new WorldSyncFrame { Session = 7, Action = WorldSyncAction.RequestPlotBuy, Location = "plot01", State = 2, Extra = 250 };
+        Check(WorldSyncFrame.TryDecode(plotReq.Encode(), true, out synced) && synced.Action == WorldSyncAction.RequestPlotBuy && synced.State == 2 && synced.Extra == 250, "world sync client plot buy round trip");
+        Console.WriteLine("PASS 49 world and actor protocol checks");
     }
 
     private static void CheckChatFrames()

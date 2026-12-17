@@ -90,9 +90,7 @@ internal static partial class Launcher
                 else
                 {
                     string mod = Path.Combine(destination, Mod);
-                    Directory.CreateDirectory(mod);
-                    WriteResource("srmp.dll", Path.Combine(mod, "SlimeRancherMultiplayer.dll"));
-                    WriteResource("modinfo.json", Path.Combine(mod, "modinfo.json"));
+                    ExtractModBundle(mod);
                 }
 
                 var library = new Library(cache);
@@ -215,9 +213,7 @@ internal static partial class Launcher
                 throw new IOException("SRML не смог подготовить тестовую копию.\n" + output);
 
             string mod = Path.Combine(staging, Mod);
-            Directory.CreateDirectory(mod);
-            WriteResource("srmp.dll", Path.Combine(mod, "SlimeRancherMultiplayer.dll"));
-            WriteResource("modinfo.json", Path.Combine(mod, "modinfo.json"));
+            ExtractModBundle(mod);
             File.WriteAllText(Path.Combine(staging, "steam_appid.txt"), AppId + "\n", Encoding.ASCII);
             File.WriteAllText(Path.Combine(staging, "srmp-ready"), "0.5.0");
             Directory.Move(staging, destination);
@@ -240,7 +236,7 @@ internal static partial class Launcher
             ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
             using (var client = new WebClient())
             {
-                client.Headers[HttpRequestHeader.UserAgent] = "SlimeRancherMultiplayerLauncher/0.1.0";
+                client.Headers[HttpRequestHeader.UserAgent] = "SlimeRancherMultiplayer/" + CloudUpdate.Current;
                 client.DownloadFile(LoaderUrl, temporary);
             }
             if (Hash(temporary) != LoaderZipHash) throw new IOException("Загруженный архив SRML не прошёл проверку SHA-256.");
@@ -316,9 +312,20 @@ internal static partial class Launcher
             return BitConverter.ToString(algorithm.ComputeHash(stream)).Replace("-", "");
     }
 
-    private static void WriteResource(string name, string output)
+    private static void ExtractModBundle(string modDirectory)
     {
-        using (Stream input = Assembly.GetExecutingAssembly().GetManifestResourceStream(name))
-        using (FileStream file = File.Create(output)) input.CopyTo(file);
+        Directory.CreateDirectory(modDirectory);
+        using (Stream input = Assembly.GetExecutingAssembly().GetManifestResourceStream("modpack.zip"))
+        using (var archive = new ZipArchive(input, ZipArchiveMode.Read))
+        {
+            foreach (string name in new[] { "SlimeRancherMultiplayer.dll", "modinfo.json" })
+            {
+                ZipArchiveEntry entry = archive.GetEntry(name);
+                if (entry == null) throw new IOException("Пакет мода повреждён: отсутствует " + name);
+                using (Stream source = entry.Open())
+                using (FileStream target = File.Create(Path.Combine(modDirectory, name)))
+                    source.CopyTo(target);
+            }
+        }
     }
 }

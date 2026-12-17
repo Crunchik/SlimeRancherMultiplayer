@@ -37,6 +37,20 @@ namespace SlimeRancherMultiplayer
                 prefix: new HarmonyMethod(AccessTools.Method(typeof(RanchSession), "AllowLocalConsume")));
             harmony.Patch(AccessTools.Method(typeof(WeaponVacuum), "Expel", vacArgs),
                 prefix: new HarmonyMethod(AccessTools.Method(typeof(RanchSession), "AllowLocalExpel")));
+            harmony.Patch(AccessTools.Method(typeof(WeaponVacuum), "AirBurst"),
+                postfix: new HarmonyMethod(AccessTools.Method(typeof(RanchSession), "OnGuestAirBurst")));
+            harmony.Patch(AccessTools.Method(typeof(AccessDoorUI), "UnlockDoor"),
+                prefix: new HarmonyMethod(AccessTools.Method(typeof(RanchSession), "GuestDoorUnlock")));
+            harmony.Patch(AccessTools.Method(typeof(TreasurePod), "Activate"),
+                prefix: new HarmonyMethod(AccessTools.Method(typeof(RanchSession), "GuestPodActivate")));
+            harmony.Patch(AccessTools.Method(typeof(WorldStateMasterSwitch), "Activate"),
+                prefix: new HarmonyMethod(AccessTools.Method(typeof(RanchSession), "GuestSwitchActivate")));
+            harmony.Patch(AccessTools.Method(typeof(LandPlotUI), "BuyPlot"),
+                prefix: new HarmonyMethod(AccessTools.Method(typeof(RanchSession), "GuestBuyPlot")));
+            harmony.Patch(AccessTools.Method(typeof(LandPlotUI), "Upgrade"),
+                prefix: new HarmonyMethod(AccessTools.Method(typeof(RanchSession), "GuestUpgradePlot")));
+            harmony.Patch(AccessTools.Method(typeof(LandPlotUI), "Replace"),
+                prefix: new HarmonyMethod(AccessTools.Method(typeof(RanchSession), "GuestReplacePlot")));
         }
 
         private static readonly System.Reflection.FieldInfo mode = AccessTools.Field(typeof(WeaponVacuum), "vacMode");

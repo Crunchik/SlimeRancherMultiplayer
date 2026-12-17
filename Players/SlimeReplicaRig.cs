@@ -7,8 +7,12 @@ namespace SlimeRancherMultiplayer
         private readonly Transform model;
         private readonly SlimeAppearanceApplicator appearance;
         private readonly Transform[] bones = new Transform[EntityFrame.RigBoneCount];
+        private readonly Vector3 restModelScale;
+        private readonly Vector3[] restPos = new Vector3[EntityFrame.RigBoneCount];
+        private readonly Quaternion[] restRot = new Quaternion[EntityFrame.RigBoneCount];
+        private readonly Vector3[] restScale = new Vector3[EntityFrame.RigBoneCount];
         private byte[] pose;
-        private bool first;
+        private bool first, dirty;
 
         internal bool HasPose { get { return pose != null; } }
 
@@ -16,12 +20,19 @@ namespace SlimeRancherMultiplayer
         {
             this.model = model;
             this.appearance = appearance;
+            restModelScale = model.localScale;
             foreach (var mapping in appearance.Bones)
             {
                 int index = (int)mapping.Bone - 1;
                 if (index >= 0 && index < bones.Length && mapping.BoneObject != null &&
                     mapping.BoneObject.transform != model)
-                    bones[index] = mapping.BoneObject.transform;
+                {
+                    var t = mapping.BoneObject.transform;
+                    bones[index] = t;
+                    restPos[index] = t.localPosition;
+                    restRot[index] = t.localRotation;
+                    restScale[index] = t.localScale;
+                }
             }
         }
 
@@ -52,14 +63,33 @@ namespace SlimeRancherMultiplayer
 
         internal void SetPose(byte[] value)
         {
-            if (value == null || value.Length != EntityFrame.RigPoseSize) return;
+            if (value == null || value.Length != EntityFrame.RigPoseSize)
+            {
+                pose = null;
+                return;
+            }
             first = pose == null;
             pose = value;
+            dirty = true;
         }
 
         internal void Render(float dt)
         {
-            if (pose == null) return;
+            if (pose == null)
+            {
+                if (!dirty) return;
+                dirty = false;
+                model.localScale = restModelScale;
+                for (int i = 0; i < bones.Length; i++)
+                {
+                    var bone = bones[i];
+                    if (bone == null) continue;
+                    bone.localPosition = restPos[i];
+                    bone.localRotation = restRot[i];
+                    bone.localScale = restScale[i];
+                }
+                return;
+            }
             float blend = first || dt <= 0f ? 1f : 1f - Mathf.Exp(-21f * dt);
             first = false;
             model.parent.localScale = Vector3.one;

@@ -77,7 +77,7 @@ namespace SlimeRancherMultiplayer
             if (ReferenceEquals(a, b)) return true;
             if (a == null || b == null || a.Length != b.Length) return false;
             for (int i = 0; i < a.Length; i++)
-                if (a[i] != b[i]) return false;
+                if (Math.Abs(a[i] - b[i]) > 2) return false;
             return true;
         }
 

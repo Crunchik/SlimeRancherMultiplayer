@@ -36,10 +36,31 @@ namespace SlimeRancherMultiplayer
             }
         }
 
+        private readonly Dictionary<string,byte> meals = new Dictionary<string,byte>();
+
+        private static void ApplyMeals(SceneContext scene,string id,byte count)
+        {
+            GordoModel model;
+            if (!scene.GameModel.AllGordos().TryGetValue(id,out model) || model == null ||
+                model.HasPopped() || model.gordoEatenCount >= count) return;
+            model.gordoEatenCount = count;
+        }
+
         private void SendGordoBursts(SceneContext scene, ulong target, bool refresh)
         {
             foreach (var entry in scene.GameModel.AllGordos())
-                if (entry.Value != null && entry.Value.HasPopped()) burstGordos.Add(entry.Key);
+            {
+                if (entry.Value == null) continue;
+                if (entry.Value.HasPopped()) burstGordos.Add(entry.Key);
+                int value = entry.Value.gordoEatenCount;
+                byte previous;
+                if (value <= 0 || value > 255 || burstGordos.Contains(entry.Key) ||
+                    (target == 0 && !refresh && meals.TryGetValue(entry.Key,out previous) && previous == value)) continue;
+                var feed = new DoorFrame { Session=session, Location=entry.Key, Feeding=true, State=(byte)value }.Encode();
+                if (feed == null) continue;
+                if (target != 0) transport.SendDoorTo(target,feed);
+                else { transport.SendDoor(feed); meals[entry.Key]=(byte)value; }
+            }
 
             foreach (string id in burstGordos)
             {
@@ -57,6 +78,7 @@ namespace SlimeRancherMultiplayer
 
         private void ApplyGordoBursts(SceneContext scene)
         {
+            foreach (var meal in meals) ApplyMeals(scene,meal.Key,meal.Value);
             foreach (string id in burstGordos) HideGordo(scene, id);
         }
 

@@ -77,7 +77,7 @@ namespace SlimeRancherMultiplayer
             string[] args = Environment.GetCommandLineArgs();
             int pack = Array.IndexOf(args, "-srmp-pack");
             if (pack >= 0 && pack + 1 < args.Length && System.Text.RegularExpressions.Regex.IsMatch(args[pack+1], "^[A-F0-9]{16}$"))
-                LobbyProtocol.Marker = "srmp/14-" + args[pack+1];
+                LobbyProtocol.Marker = LobbyProtocol.Protocol + "-" + args[pack+1];
             russified = PlayerPrefs.GetInt("SRMP.ru", Application.systemLanguage == SystemLanguage.Russian ? 1 : 0) != 0;
             reduceMotion = PlayerPrefs.GetInt("SRMP.reduceMotion", 0) != 0;
             diagnostics=PlayerPrefs.GetInt("SRMP.stats",0)!=0;
@@ -119,10 +119,12 @@ namespace SlimeRancherMultiplayer
             }
             if (service != null)
             {
+                bool inLobby = service.InLobby;
+                if (inLobby || (ranch != null && (ranch.IsRunning || ranch.IsLoading)))
+                    Application.runInBackground = true;
                 service.ReconnectIfNeeded();
                 service.Transport.Poll();
                 RanchSession.MenuOpen = visible;
-                bool inLobby = service.InLobby;
                 ranch.Tick(inLobby);
                 if (localIpLaunch == "host" && ranch.CanHost)
                 {
@@ -407,7 +409,7 @@ namespace SlimeRancherMultiplayer
                     previewAvatar = new RemoteAvatar("Rancher");
                     modelTime = Time.realtimeSinceStartup;
                     previewPose = new WorldFrame { X=feet.x,Y=feet.y,Z=feet.z,Yaw=eye.eulerAngles.y+218,
-                        Pitch=6, Flags=PoseFlags.Grounded|PoseFlags.Vacuuming };
+                        Pitch=6, Flags=PoseFlags.Jetpack|PoseFlags.Vacuuming };
                     previewAvatar.Apply(previewPose,modelTime);
                     EntityMirrors.CreateVisual(smokeHen,Identifiable.Id.HEN).transform.SetPositionAndRotation(
                         center - eye.right*.68f - eye.forward*1.35f - Vector3.up*.39f,Quaternion.Euler(0,eye.eulerAngles.y+158,0));
@@ -436,6 +438,9 @@ namespace SlimeRancherMultiplayer
                 var activeVac = scene.Player.GetComponentInChildren<WeaponVacuum>(true);
                 if (Time.frameCount == modelFrame)
                 {
+                    var exhaust = GameObject.Find("SRMP jet");
+                    if (exhaust==null || !exhaust.GetComponent<LineRenderer>().enabled) throw new Exception("missing jet thrust");
+                    Debug.Log("[SRMP SMOKE] remote jetpack active");
                     var remote = GameObject.Find("RemoteVacCone");
                     if (remote == null || remote.GetComponentInChildren<Animator>() == null)
                         throw new Exception("remote suction effect missing");
@@ -451,8 +456,27 @@ namespace SlimeRancherMultiplayer
                     ScreenCapture.CaptureScreenshot(modelPreview);
                     return;
                 }
+                if (step==1)
+                {
+                    previewPose.Yaw = Camera.main.transform.eulerAngles.y + 35f;
+                    previewPose.Flags = PoseFlags.Jetpack;
+                    previewPose.Y += .36f;
+                    previewPose.Stamp += 800;
+                    previewPose.VX=previewPose.VZ=0f;
+                    MultiplayerProfile.SmokeInput=false;
+                    previewAvatar.Apply(previewPose,Time.realtimeSinceStartup);
+                    previewAvatar.Interpolate(.016f,Time.realtimeSinceStartup+.2f);
+                }
+                if (step==3) ScreenCapture.CaptureScreenshot(modelPreview+".jet.png");
                 if (step < 4) return;
-                previewAvatar.Interpolate(1f/60f, modelTime+1f);
+                previewAvatar.Interpolate(1f/60f, Time.realtimeSinceStartup+1f);
+                if (step==4)
+                {
+                    for(int i=0;i<12;i++) previewAvatar.Interpolate(1f/60f,modelTime+1f+i/60f);
+                    if (GameObject.Find("SRMP jet").GetComponent<LineRenderer>().enabled)
+                        throw new Exception("Jet thrust stuck after lost packets");
+                    Debug.Log("[SRMP SMOKE] jetpack faded out");
+                }
                 if (GameObject.Find("RemoteVacCone") != null) throw new Exception("remote suction stuck after lost packets");
                 if (localPreview && closeMapAt==0)
                 {
@@ -753,77 +777,255 @@ namespace SlimeRancherMultiplayer
 
         private System.Collections.IEnumerator ProbeGuestHarvest(SceneContext scene)
         {
-            var carrot = Identifiable.Id.CARROT_VEGGIE;
-            var origin = scene.Player.transform.position + Vector3.up * 9f;
-            var support = new GameObject("SRMP crop fixture");
-            support.transform.position = origin;
-            support.AddComponent<Rigidbody>().isKinematic = true;
-            var joint = support.AddComponent<FixedJoint>();
-            var food = SRBehaviour.InstantiateActor(GameContext.Instance.LookupDirector.GetPrefab(carrot),
-                scene.RegionRegistry.GetCurrentRegionSetId(), origin, Quaternion.identity);
-            yield return null;
-            var crop = food.GetComponent<ResourceCycle>();
-            var body = food.GetComponent<Rigidbody>();
-            long id = Identifiable.GetActorId(food);
-            crop.Attach(joint, null, null);
-            var mirrors = new EntityMirrors();
-            var bag = new GuestBag();
-            if (mirrors.Pull(scene,id,origin,bag)) { EndSmoke(false,"unripe crop was accepted"); yield break; }
-            crop.ImmediatelyRipen(1f);
-            float timeout = Time.realtimeSinceStartup + 6f;
-            while (body.isKinematic && Time.realtimeSinceStartup < timeout && food != null)
+            foreach (var above in new[]{true,false})
+            foreach (var produceId in new[]{Identifiable.Id.CARROT_VEGGIE,Identifiable.Id.POGO_FRUIT})
             {
-                mirrors.Pull(scene,id,food.transform.position - Vector3.up*.1f,bag);
+                var origin = scene.Player.transform.position + Vector3.up * 9f;
+                var support = new GameObject("SRMP crop fixture");
+                support.transform.position = origin;
+                support.AddComponent<Rigidbody>().isKinematic = true;
+                var joint = support.AddComponent<FixedJoint>();
+                var food = SRBehaviour.InstantiateActor(GameContext.Instance.LookupDirector.GetPrefab(produceId),
+                    scene.RegionRegistry.GetCurrentRegionSetId(), origin, Quaternion.identity);
+                yield return null;
+                var crop = food.GetComponent<ResourceCycle>();
+                var body = food.GetComponent<Rigidbody>();
+                long id = Identifiable.GetActorId(food);
+                crop.Attach(joint, null, null);
+                var mirrors = new EntityMirrors();
+                var bag = new GuestBag();
+                if (mirrors.Pull(scene,id,origin,bag)) { EndSmoke(false,"unripe crop was accepted"); yield break; }
+                crop.ImmediatelyRipen(1f);
+                var client = new EntityMirrors {TestHostScene=true};
+                var eye = origin + Vector3.right*1.6f + Vector3.up*(above ? 3.8f : -3.8f);
+                // Point at a blocked fruit with another visible at the edge of the cone.
+                var blockedPoint = origin + Vector3.forward*.85f;
+                var ray = new Ray(eye,(blockedPoint-eye).normalized);
+                var block = new GameObject("SRMP branch fixture");
+                block.transform.position=Vector3.Lerp(eye,blockedPoint,.65f);
+                block.AddComponent<SphereCollider>().radius=.17f;
+                var mount=new GameObject("SRMP second stem");
+                mount.transform.position=blockedPoint;
+                mount.AddComponent<Rigidbody>().isKinematic=true;
+                var blocked=SRBehaviour.InstantiateActor(GameContext.Instance.LookupDirector.GetPrefab(produceId),
+                    scene.RegionRegistry.GetCurrentRegionSetId(),blockedPoint,Quaternion.identity);
+                yield return null;
+                var blockedCrop=blocked.GetComponent<ResourceCycle>();
+                blockedCrop.Attach(mount.AddComponent<FixedJoint>(),null,null);
+                blockedCrop.ImmediatelyRipen(1f);
+                long blockedId=Identifiable.GetActorId(blocked);
+                int denied=0;
+                float start = Time.realtimeSinceStartup;
+                int attempts=0, matched=0, acted=0;
+                var selectedIds=new long[EntityMirrors.PullLimit];
+                while (Time.realtimeSinceStartup-start < 4f && food != null && bag.Changed==Identifiable.Id.NONE)
+                {
+                    mirrors.BuildSnapshot(scene,55,3,eye,packet=>{
+                        EntityFrame frame;
+                        if (!EntityFrame.TryDecode(packet,out frame)) throw new Exception("Crop snapshot invalid");
+                        client.Receive(frame,scene);
+                    },attempts==0);
+                    client.Tick(scene);
+                    int selectedCount=client.FindPullTargets(scene.PlayerState.Ammo,ray,selectedIds);
+                    attempts++;
+                    for(int i=0;i<selectedCount;i++)
+                    {
+                        long selected=selectedIds[i];
+                        if (selected==blockedId)
+                        {
+                            if (mirrors.Pull(scene,selected,eye-Vector3.up*1.1f,bag))
+                            { EndSmoke(false,"harvest through obstacle"); yield break; }
+                            denied++;
+                            continue;
+                        }
+                        if(selected!=id) continue;
+                        matched++;
+                        client.MarkPull(selected,Time.realtimeSinceStartup);
+                        if(mirrors.Pull(scene,selected,eye-Vector3.up*1.1f,bag)) acted++;
+                    }
+                    float next = Time.realtimeSinceStartup+.06f;
+                    do {
+                        mirrors.ExpireHarvests(Time.realtimeSinceStartup);
+                        mirrors.UpdateVacuumPulls(Time.realtimeSinceStartup);
+                        yield return null;
+                    } while(Time.realtimeSinceStartup<next);
+                }
+                // Even if the reliable capture reply is still in flight, a full snapshot
+                // without the actor must release its aim slot immediately.
+                client.MarkPull(id,Time.realtimeSinceStartup);
+                mirrors.BuildSnapshot(scene,55,3,eye,packet=>{
+                    EntityFrame f;
+                    if(!EntityFrame.TryDecode(packet,out f))throw new Exception("Invalid removal snapshot");
+                    client.Receive(f,scene);
+                },true);
+                int remaining=client.FindPullTargets(scene.PlayerState.Ammo,ray,selectedIds);
+                for (int j=0;j<remaining;j++) if(selectedIds[j]==id)
+                    throw new Exception("Removed crop still occupies a vacuum slot");
+                client.Clear();
+                Destroyer.DestroyActor(blocked,"end blocked harvest test");
+                Destroy(mount);
+                Destroy(block);
+                if (denied==0) { EndSmoke(false,"blocked fruit was never targeted"); yield break; }
+                Debug.Log("[SRMP SMOKE] aimed "+produceId+" blocked="+denied+" above="+above+" requests="+attempts+" targeted="+matched+" acted="+acted+" collected="+bag.Changed);
+                if (bag.Changed!=produceId)
+                {
+                    EndSmoke(false,"aimed harvest did not enter guest inventory");
+                    yield break;
+                }
+                var update = bag.State(1,produceId);
+                update.Actor=id;
+                var tutorial=scene.TutorialDirector;
+                var tracker=HarmonyLib.AccessTools.Field(typeof(TutorialDirector),"currTracker");
+                var trackers=(System.Collections.IDictionary)HarmonyLib.AccessTools.Field(typeof(TutorialDirector),"trackers").GetValue(tutorial);
+                var vacTracker=trackers[TutorialDirector.Id.VACCING];
+                var endTime=HarmonyLib.AccessTools.Field(vacTracker.GetType(),"endTime");
+                var previous=tracker.GetValue(tutorial);
+                object previousTime=endTime.GetValue(vacTracker);
+                tracker.SetValue(tutorial,vacTracker);
+                endTime.SetValue(vacTracker,float.PositiveInfinity);
+                bool added=GuestBag.Apply(scene.PlayerState.Ammo,update);
+                RanchSession.ApplyGuestCapture(mirrors,scene,update);
+                bool finished=!float.IsPositiveInfinity((float)endTime.GetValue(vacTracker));
+                endTime.SetValue(vacTracker,previousTime);
+                tracker.SetValue(tutorial,previous);
+                if (added) scene.PlayerState.Ammo.Decrement(produceId,1);
+                Destroy(support);
+                if (!added || !finished) { EndSmoke(false,"guest inventory or vacuum tutorial failed"); yield break; }
+                Debug.Log("[SRMP SMOKE] ripe attached "+produceId+" detached; guest inventory and tutorial countdown confirmed");
+                var shotTracker = trackers[TutorialDirector.Id.SHOOTING];
+                var shotEnd = HarmonyLib.AccessTools.Field(shotTracker.GetType(), "endTime");
+                object oldShotEnd = shotEnd.GetValue(shotTracker);
+                bool credited;
+                try
+                {
+                    tracker.SetValue(tutorial, shotTracker);
+                    shotEnd.SetValue(shotTracker, float.PositiveInfinity);
+                    RanchSession.ApplyGuestTutorial(scene, new WorldFrame { Kind = WorldMessage.TutorialCorral });
+                    credited = !float.IsPositiveInfinity((float)shotEnd.GetValue(shotTracker));
+                }
+                finally
+                {
+                    shotEnd.SetValue(shotTracker, oldShotEnd);
+                    tracker.SetValue(tutorial, previous);
+                }
+                if (!credited) { EndSmoke(false, "guest corral tutorial did not complete"); yield break; }
+                Debug.Log("[SRMP SMOKE] guest corral confirmation started the native shooting tutorial countdown");
+            }
+            var wake = new GuestRegions();
+            wake.Begin(scene);
+            foreach(var target in Resources.FindObjectsOfTypeAll<GordoEat>())
+                if(target.gameObject.scene.IsValid() && target.name.ToLowerInvariant().Contains("tabby"))
+                    wake.Include(scene,target.transform.position);
+            wake.Commit();
+            yield return null;
+            var mouths = FindObjectsOfType<GordoEatTrigger>();
+            Debug.Log("[SRMP SMOKE] loaded Gordo mouths="+mouths.Length);
+            foreach (var mouth in mouths)
+            {
+                var eat = mouth.GetComponentInParent<GordoEat>();
+                var shape = mouth.GetComponent<Collider>();
+                if (eat == null || shape == null || !shape.enabled) continue;
+                Debug.Log("[SRMP SMOKE] Gordo "+eat.name);
+                if (eat.name.ToLowerInvariant().IndexOf("tabby")<0) continue;
+                var bag = new GuestBag();
+                bag.Claim(123456, Identifiable.Id.HEN);
+                var from = shape.bounds.center + eat.transform.forward*(shape.bounds.extents.magnitude + 2f);
+                var aim = (shape.bounds.center-from).normalized;
+                var shot = new WorldFrame {Kind=WorldMessage.Release, Sequence=1, Species=(short)Identifiable.Id.HEN, X=aim.x,Y=aim.y,Z=aim.z};
+                var getCount = HarmonyLib.AccessTools.Method(typeof(GordoEat),"GetEatenCount");
+                var before = (int)getCount.Invoke(eat,null);
+                if (!bag.Release(scene,from-Vector3.up*1.55f,shot,2)) throw new Exception("Tabby shot refused");
+                for (int step=0; step<50 && (int)getCount.Invoke(eat,null)==before; step++) yield return new WaitForFixedUpdate();
+                if ((int)getCount.Invoke(eat,null)<=before) throw new Exception("Tabby Gordo meal missed");
+                Debug.Log("[SRMP SMOKE] Tabby Gordo ate guest hen");
+                break;
+            }
+            wake.Clear();
+            // Exercise the real hen controller, snapshot codec, replica and animator over a landing.
+            var network = new EntityMirrors {TestHostScene=true};
+            var sender = new EntityMirrors();
+            var bird = SRBehaviour.InstantiateActor(GameContext.Instance.LookupDirector.GetPrefab(Identifiable.Id.HEN),
+                scene.RegionRegistry.GetCurrentRegionSetId(),scene.Player.transform.position+Vector3.up*5f+Vector3.right*1.5f,Quaternion.identity);
+            long birdId = Identifiable.GetActorId(bird);
+            bool flap=false, landed=false;
+            for (int tick=0;tick<45 && !landed;tick++)
+            {
+                yield return new WaitForSeconds(.09f);
+                sender.BuildSnapshot(scene,45,2,bird.transform.position,packet=>{
+                    EntityFrame f;
+                    if(!EntityFrame.TryDecode(packet,out f))throw new Exception("Hen snapshot rejected");
+                    network.Receive(f,scene);
+                },tick==0);
+                network.Tick(scene);
+                var replica=network.ProbeBird(birdId);
+                if(replica==null) continue;
+                var clips=replica.GetCurrentAnimatorClipInfo(0);
+                if(clips.Length==0)continue;
+                if(clips[0].clip.name=="Flap") flap=true;
+                else if(flap && replica.GetBool("grounded"))
+                {
+                    Debug.Log("[SRMP SMOKE] network hen Flap -> "+clips[0].clip.name);
+                    landed=true;
+                }
+            }
+            if (landed)
+            {
+                var copy = network.ProbeBird(birdId);
+                var replicaRoot = copy.GetComponentInParent<ReplicaResources>().transform;
+                var eye = Camera.main.transform;
+                var close = eye.position + eye.forward*3.1f - eye.right*.65f;
+                RaycastHit floor;
+                if (Physics.Raycast(close,Vector3.down,out floor,4f,Physics.DefaultRaycastLayers,QueryTriggerInteraction.Ignore))
+                    close.y = floor.point.y + .32f;
+                replicaRoot.SetPositionAndRotation(close,Quaternion.Euler(0,eye.eulerAngles.y+135,0));
+                yield return new WaitForSeconds(.45f);
+                if(copy.GetCurrentAnimatorClipInfo(0)[0].clip.name=="Flap") { EndSmoke(false,"hen reverted to flap"); yield break; }
+                ScreenCapture.CaptureScreenshot(modelPreview+".landed.png");
+                yield return new WaitForEndOfFrame();
                 yield return null;
             }
-            if (food==null || body.isKinematic || !mirrors.Pull(scene,id,food.transform.position - Vector3.up*.1f,bag))
-            {
-                EndSmoke(false,"ripe crop did not detach or enter guest inventory");
-                yield break;
-            }
-            var update = bag.State(1,carrot);
-            update.Actor=id;
-            var tutorial=scene.TutorialDirector;
-            var tracker=HarmonyLib.AccessTools.Field(typeof(TutorialDirector),"currTracker");
-            var trackers=(System.Collections.IDictionary)HarmonyLib.AccessTools.Field(typeof(TutorialDirector),"trackers").GetValue(tutorial);
-            var vacTracker=trackers[TutorialDirector.Id.VACCING];
-            var endTime=HarmonyLib.AccessTools.Field(vacTracker.GetType(),"endTime");
-            var previous=tracker.GetValue(tutorial);
-            object previousTime=endTime.GetValue(vacTracker);
-            tracker.SetValue(tutorial,vacTracker);
-            endTime.SetValue(vacTracker,float.PositiveInfinity);
-            bool added=GuestBag.Apply(scene.PlayerState.Ammo,update);
-            RanchSession.ApplyGuestCapture(mirrors,scene,update);
-            bool finished=!float.IsPositiveInfinity((float)endTime.GetValue(vacTracker));
-            endTime.SetValue(vacTracker,previousTime);
-            tracker.SetValue(tutorial,previous);
-            if (added) scene.PlayerState.Ammo.Decrement(carrot,1);
-            Destroy(support);
-            if (!added || !finished) { EndSmoke(false,"guest inventory or vacuum tutorial failed"); yield break; }
-            Debug.Log("[SRMP SMOKE] ripe attached carrot detached; guest inventory and tutorial countdown confirmed");
-            var shotTracker = trackers[TutorialDirector.Id.SHOOTING];
-            var shotEnd = HarmonyLib.AccessTools.Field(shotTracker.GetType(), "endTime");
-            object oldShotEnd = shotEnd.GetValue(shotTracker);
-            bool credited;
-            try
-            {
-                tracker.SetValue(tutorial, shotTracker);
-                shotEnd.SetValue(shotTracker, float.PositiveInfinity);
-                RanchSession.ApplyGuestTutorial(scene, new WorldFrame { Kind = WorldMessage.TutorialCorral });
-                credited = !float.IsPositiveInfinity((float)shotEnd.GetValue(shotTracker));
-            }
-            finally
-            {
-                shotEnd.SetValue(shotTracker, oldShotEnd);
-                tracker.SetValue(tutorial, previous);
-            }
-            if (!credited) { EndSmoke(false, "guest corral tutorial did not complete"); yield break; }
-            Debug.Log("[SRMP SMOKE] guest corral confirmation started the native shooting tutorial countdown");
+            network.Clear();
+            sender.Clear();
+            Destroyer.DestroyActor(bird,"hen landing test");
+            if (!landed) { EndSmoke(false,"hen landing missing, flapped="+flap); yield break; }
             cropTestPassed=true;
         }
 
         private void TestFeeding(SceneContext scene)
         {
+            var henCopy = EntityMirrors.CreateVisual(smokeHen, Identifiable.Id.HEN);
+            var anim = henCopy.GetComponentInChildren<Animator>();
+            if (anim == null) throw new Exception("Hen animator missing");
+            var skin = henCopy.GetComponentInChildren<SkinnedMeshRenderer>();
+            foreach (byte state in new byte[]{11,8,9,13})
+            {
+                henCopy.GetComponent<ReplicaResources>().SetBirdState(state);
+                for (int i=0;i<15;i++) anim.Update(.025f);
+                var bones = skin.bones;
+                var angles = Array.ConvertAll(bones,t=>t.localRotation);
+                anim.Update(.09f);
+                float movement=0;
+                for(int i=0;i<bones.Length;i++)
+                    if (bones[i].name.Contains("wing") || bones[i].name.Contains("thigh") || bones[i].name.Contains("skull"))
+                        movement=Mathf.Max(movement,Quaternion.Angle(angles[i],bones[i].localRotation));
+                Debug.Log("[SRMP SMOKE] hen "+state+" "+anim.GetCurrentAnimatorClipInfo(0)[0].clip.name+" bone degrees="+movement);
+                if ((state==11 || state==8) && movement<.1f) throw new Exception("Hen bones stalled");
+            }
+            Destroy(henCopy);
+            var pos=scene.Player.transform.position + Vector3.up*10f;
+            var largo=SRBehaviour.InstantiateActor(GameContext.Instance.LookupDirector.GetPrefab(Identifiable.Id.PINK_TABBY_LARGO),
+                scene.RegionRegistry.GetCurrentRegionSetId(),pos+Vector3.forward*2f,Quaternion.identity);
+            var mirrorTest=new EntityMirrors();
+            var first=new RemoteAvatar("Largo test");
+            var second=new RemoteAvatar("Largo contender");
+            var bagTest=new GuestBag();
+            long largoId=Identifiable.GetActorId(largo);
+            bool held=mirrorTest.Pull(scene,largoId,pos,bagTest,first);
+            bool contested=mirrorTest.Pull(scene,largoId,pos,new GuestBag(),second);
+            first.Remove(); second.Remove();
+            Destroyer.DestroyActor(largo,"end grip test");
+            if (!held || contested || bagTest.Changed!=Identifiable.Id.NONE) throw new Exception("Largo grip failed "+held+" "+contested);
+            Debug.Log("[SRMP SMOKE] exclusive largo grip without inventory");
             var carrot=Identifiable.Id.CARROT_VEGGIE;
             var plort=Identifiable.Id.PINK_PLORT;
             var replicaPosition=scene.Player.transform.position+Vector3.up*2;

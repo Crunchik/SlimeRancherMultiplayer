@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Runtime.InteropServices;
 using Steamworks;
 using UnityEngine;
 
@@ -46,6 +47,24 @@ namespace SlimeRancherMultiplayer
             return new[] { option };
         }
 
+        private static void SetConnectionInt(HSteamNetConnection handle, ESteamNetworkingConfigValue key, int value)
+        {
+            var pin = GCHandle.Alloc(value, GCHandleType.Pinned);
+            try
+            {
+                SteamNetworkingUtils.SetConfigValue(key, ESteamNetworkingConfigScope.k_ESteamNetworkingConfig_Connection,
+                    (IntPtr)handle.m_HSteamNetConnection, ESteamNetworkingConfigDataType.k_ESteamNetworkingConfig_Int32, pin.AddrOfPinnedObject());
+            }
+            finally { pin.Free(); }
+        }
+
+        private static void ConfigureConnection(HSteamNetConnection handle)
+        {
+            SetConnectionInt(handle, ESteamNetworkingConfigValue.k_ESteamNetworkingConfig_SendRateMin, 512 * 1024);
+            SetConnectionInt(handle, ESteamNetworkingConfigValue.k_ESteamNetworkingConfig_SendRateMax, 2 * 1024 * 1024);
+            SetConnectionInt(handle, ESteamNetworkingConfigValue.k_ESteamNetworkingConfig_SendBufferSize, 1024 * 1024);
+        }
+
         internal bool ListenLoopback()
         {
             var address = LoopbackAddress();
@@ -67,6 +86,7 @@ namespace SlimeRancherMultiplayer
                 return false;
             }
             IsLoopback = true;
+            ConfigureConnection(handle);
             peers.Add(handle, new CSteamID(LoopbackHost));
             NoteState("Подключаемся к 127.0.0.1:4333");
             return true;
@@ -91,12 +111,17 @@ namespace SlimeRancherMultiplayer
         internal event Action<PlotFrame> PlotReceived;
         internal event Action<DoorFrame> DoorReceived;
 
-        internal event Action<ulong,TeamFrame> TeamReceived;
-        internal void SendTeam(TeamFrame frame,ulong to=0)
+        internal event Action<ulong, TeamFrame> TeamReceived;
+        internal event Action<ulong, WorldSyncFrame> WorldSyncReceived;
+        internal void SendTeam(TeamFrame frame, ulong to = 0)
         {
-            if(to!=0)SendTo(to,frame.Encode(),true);
+            if (to != 0) SendTo(to, frame.Encode(), true);
             else Broadcast(frame.Encode());
         }
+
+        internal void SendWorldSync(byte[] packet) { Broadcast(packet); }
+
+        internal void SendWorldSyncTo(ulong steamId, byte[] packet) { SendTo(steamId, packet, true); }
 
         internal void SendPlot(byte[] packet) { Broadcast(packet); }
 
@@ -161,6 +186,7 @@ namespace SlimeRancherMultiplayer
                 NoteState("P2P connect failed / Ошибка подключения P2P");
                 return;
             }
+            ConfigureConnection(handle);
             peers.Add(handle, owner);
             NoteState("P2P connecting / Подключение P2P");
         }
@@ -234,6 +260,14 @@ namespace SlimeRancherMultiplayer
                     {
                         byte[] message = SteamMessages.ReadAndRelease(received[i]);
                         if (!allowed || message == null || message.Length == 0) { PacketErrors++; continue; }
+                        if (message[0] == WorldSyncFrame.Kind)
+                        {
+                            WorldSyncFrame sync;
+                            if (WorldSyncReceived != null && WorldSyncFrame.TryDecode(message, IsListening, out sync))
+                                WorldSyncReceived(peer.Value.m_SteamID, sync);
+                            else PacketErrors++;
+                            continue;
+                        }
                         if(message[0]==TeamFrame.Kind)
                         {
                             TeamFrame frameTeam;
@@ -249,7 +283,7 @@ namespace SlimeRancherMultiplayer
                             else PacketErrors++;
                             continue;
                         }
-                        if (message[0] == DoorFrame.Kind || message[0] == DoorFrame.GordoKind)
+                        if (message[0] == DoorFrame.Kind || message[0] == DoorFrame.GordoKind || message[0] == DoorFrame.FeedKind)
                         {
                             DoorFrame door;
                             if (!IsListening && DoorReceived != null && DoorFrame.TryDecode(message, out door)) DoorReceived(door);
@@ -322,6 +356,7 @@ namespace SlimeRancherMultiplayer
                     SteamNetworkingSockets.CloseConnection(handle, 1000, "Connection declined", false);
                     return;
                 }
+                ConfigureConnection(handle);
                 peers.Add(handle, peer);
             }
 

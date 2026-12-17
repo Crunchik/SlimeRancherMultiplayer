@@ -10,7 +10,7 @@ internal static partial class Launcher
 {
     internal sealed class CloudUpdate
     {
-        internal const string Current = "0.9.16";
+        internal const string Current = "0.9.23";
         internal const string Repository = "https://github.com/Crunchik/SlimeRancherMultiplayer";
         private const string Api = "https://api.github.com/repos/Crunchik/SlimeRancherMultiplayer/contents/";
         private const int Limit = 32 * 1024 * 1024;
@@ -50,6 +50,12 @@ internal static partial class Launcher
             finally { File.Delete(staging); }
         }
 
+        internal static bool MatchesPublished(ReleaseInfo local, ReleaseInfo published)
+        {
+            return local.Version == published.Version && local.Bytes == published.Bytes &&
+                string.Equals(local.Hash,published.Hash,StringComparison.OrdinalIgnoreCase);
+        }
+
         internal static bool OpenNewer(string cache)
         {
             string dir=Path.Combine(cache,"updates");
@@ -60,8 +66,11 @@ internal static partial class Launcher
                 if(!info.Exists || info.Length>1024)return false;
                 var release=Parse(File.ReadAllText(marker,Encoding.UTF8));
                 if(release.Version<=new Version(Current))return false;
-                string file=Path.Combine(dir,release.Name);
-                Verify(file,release);
+                // A writable local marker is not a trusted source of executable hashes.
+                var published = new CloudUpdate(cache).Check();
+                if (!MatchesPublished(release,published)) return false;
+                string file=Path.Combine(dir,published.Name);
+                Verify(file,published);
                 using(var opened=Process.Start(new ProcessStartInfo(file){WorkingDirectory=dir,UseShellExecute=false}))
                     return opened!=null;
             }
@@ -76,70 +85,12 @@ internal static partial class Launcher
             internal AccessUnavailable() : base("GitHub недоступен для фоновой проверки. Откройте страницу сборки в браузере.") {}
         }
 
-        static string ReadToken()
-        {
-            string programFiles=Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
-            string gh=Path.Combine(programFiles,"GitHub CLI","gh.exe");
-            string token=ReadSession(gh,"auth token --hostname github.com",null);
-            if(IsToken(token))return token;
-            string git=Path.Combine(programFiles,"Git","cmd","git.exe");
-            string credentials=ReadSession(git,"credential-manager get","protocol=https\nhost=github.com\npath=Crunchik/SlimeRancherMultiplayer.git\n\n");
-            if(credentials!=null)
-                foreach(string line in credentials.Split('\n'))
-                    if(line.StartsWith("password=",StringComparison.Ordinal) && IsToken(token=line.Substring(9).Trim()))
-                        return token;
-            throw new AccessUnavailable();
-        }
-
-        private static bool IsToken(string value)
-        {
-            return value!=null && Regex.IsMatch(value,@"\A[A-Za-z0-9_]{20,300}\z");
-        }
-
-        private static string ReadSession(string executable,string arguments,string input)
-        {
-            if(!File.Exists(executable))return null;
-            var options=new ProcessStartInfo(executable,arguments)
-            {
-                UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,
-                RedirectStandardOutput=true,RedirectStandardError=true,
-                WorkingDirectory=Path.GetDirectoryName(executable)
-            };
-            options.EnvironmentVariables["GH_PROMPT_DISABLED"]="1";
-            options.EnvironmentVariables["GCM_INTERACTIVE"]="Never";
-            options.EnvironmentVariables["GIT_TERMINAL_PROMPT"]="0";
-            options.EnvironmentVariables.Remove("GH_DEBUG");
-            options.EnvironmentVariables.Remove("GCM_TRACE");
-            try
-            {
-                using(var process=Process.Start(options))
-                {
-                    if(process==null)return null;
-                    var output=process.StandardOutput.ReadToEndAsync();
-                    var errors=process.StandardError.ReadToEndAsync();
-                    if(input!=null)process.StandardInput.Write(input);
-                    process.StandardInput.Close();
-                    if(!process.WaitForExit(3500)){process.Kill();return null;}
-                    if(process.ExitCode!=0 || !output.Wait(500) || !errors.Wait(500))return null;
-                    string result=output.Result.Trim();
-                    return result.Length<=4096?result:null;
-                }
-            }
-            catch(IOException){return null;}
-            catch(System.ComponentModel.Win32Exception){return null;}
-            catch(InvalidOperationException){return null;}
-        }
-
+        // Public releases never require access to a user's GitHub credentials.
         internal ReleaseInfo Check()
-        {
-            try { return FetchManifest(null); }
-            catch (AccessUnavailable) { return FetchManifest(ReadToken()); }
-        }
-        static ReleaseInfo FetchManifest(string key)
         {
             using(var buffer=new MemoryStream())
             {
-                Read("builds/latest.txt",key,1024,buffer);
+                Read("builds/latest.txt",1024,buffer);
                 return Parse(Encoding.UTF8.GetString(buffer.ToArray()));
             }
         }
@@ -155,12 +106,7 @@ internal static partial class Launcher
                 using(var output=File.Open(pending,FileMode.CreateNew,FileAccess.Write,FileShare.None))
                 {
                     string path="builds/"+release.Name;
-                    try { Read(path,null,release.Bytes,output); }
-                    catch (AccessUnavailable)
-                    {
-                        output.SetLength(0);
-                        Read(path,ReadToken(),release.Bytes,output);
-                    }
+                    Read(path,release.Bytes,output);
                 }
                 Verify(pending,release);
                 if(File.Exists(file))File.Replace(pending,file,null);
@@ -182,7 +128,7 @@ internal static partial class Launcher
                     throw new InvalidDataException("Контрольная сумма обновления не совпала. Файл не будет запущен.");
             }
         }
-        static void Read(string path,string key,int max,Stream output)
+        static void Read(string path,int max,Stream output)
         {
             // The .NET Framework launcher can inherit an older system TLS default.
             ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
@@ -200,7 +146,6 @@ internal static partial class Launcher
                     request.ReadWriteTimeout=12000;
                     if(redirects==0)
                     {
-                        if (key != null) request.Headers[HttpRequestHeader.Authorization]="Bearer "+key;
                         request.Headers["X-GitHub-Api-Version"]="2022-11-28";
                     }
                     using(var response=(HttpWebResponse)request.GetResponse())

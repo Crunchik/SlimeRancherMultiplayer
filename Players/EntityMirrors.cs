@@ -21,10 +21,18 @@ namespace SlimeRancherMultiplayer
             internal SlimeHull Hull;
             internal ReplicaResources Visual;
             internal short Species;
-            internal readonly MotionTrack Track = new MotionTrack(.112f);
+            internal readonly MotionTrack Track = new MotionTrack(.075f);
             internal float PulledUntil;
+            internal Vector3 PullNozzle;
+            internal bool HasPullNozzle;
+            internal bool HeldLock;
+            private float pullLead;
+            private float holdBlend;
+            private Vector3 pullVisualOffset;
+            internal Vector3 LaunchPos, LaunchVel;
+            internal float LaunchStarted, LaunchUntil;
             internal uint Sequence;
-            internal bool Slime, Bird, PullBlocked;
+            internal bool Slime, Bird, Large, PullBlocked;
             internal SlimeSounds Sounds;
             internal byte Expression;
             internal float NextSound;
@@ -36,22 +44,126 @@ namespace SlimeRancherMultiplayer
             internal bool HasRendered;
             internal Vector3 LastPoint;
 
-            internal void Render(float now, float dt, Vector3 listener)
+            private static Vector3 ClampHoldAnchor(Vector3 eye, Vector3 dir, float distance)
+            {
+                float clear = distance;
+                foreach (var hit in Physics.RaycastAll(eye, dir, distance, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore))
+                {
+                    if (hit.transform.GetComponentInParent<ReplicaResources>() != null ||
+                        hit.transform.GetComponentInParent<RemoteBody>() != null) continue;
+                    var scene = SceneContext.Instance;
+                    if (scene != null && scene.Player != null && hit.transform.IsChildOf(scene.Player.transform)) continue;
+                    if (hit.transform.GetComponentInParent<Identifiable>() != null) continue;
+                    clear = Mathf.Min(clear, Mathf.Max(0.65f, hit.distance - 0.45f));
+                }
+                return eye + dir * clear;
+            }
+
+            internal void Render(float now, float dt, Vector3 listener, Transform cam, long activeHeldId)
             {
                 if (Root==null) return;
                 Vector3 point;
                 Quaternion facing;
                 Vector3 velocity;
-                Track.Sample(now, out point, out facing, out velocity);
+                // Reduce the interpolation buffer for locally targeted objects (including slimes and largoes).
+                // Ease back slower than real time so the playhead never runs backwards.
+                bool pulling = now < PulledUntil && !PullBlocked;
+                pullLead = Mathf.MoveTowards(pullLead, pulling ? .055f : 0f, .85f * dt);
+                Track.Sample(now + pullLead, out point, out facing, out velocity);
+                bool isLockedHold = Large && HeldLock && pulling && cam != null && activeHeldId != 0;
+                if (now < LaunchUntil && dt > 0f && dt < .1f)
+                {
+                    float elapsed = now - LaunchStarted;
+                    Vector3 predicted = LaunchPos + LaunchVel * elapsed + Physics.gravity * (0.5f * elapsed * elapsed);
+                    float handoff = Mathf.Clamp01(elapsed / Mathf.Max(0.05f, LaunchUntil - LaunchStarted));
+                    // Blend smoothly from immediate local launch into the authoritative server trajectory.
+                    point = Vector3.Lerp(predicted, point, handoff * handoff);
+                    pullVisualOffset = Vector3.zero;
+                    holdBlend = 0f;
+                }
+                else if (isLockedHold && dt > 0f && dt < .1f)
+                {
+                    var kind = (Identifiable.Id)Species;
+                    float holdDist = Identifiable.IsLargo(kind) ? 1.85f : (IsCrate(kind) ? 1.65f : 1.45f);
+                    Vector3 anchor = ClampHoldAnchor(cam.position, cam.forward, holdDist);
+                    float snapDist = (point - anchor).magnitude;
+                    if (snapDist <= 3.2f || holdBlend > 0.1f)
+                    {
+                        holdBlend = Mathf.Lerp(holdBlend, 1f, 1f - Mathf.Exp(-20f * dt));
+                        point = Vector3.Lerp(point, anchor, holdBlend);
+                        pullVisualOffset = Vector3.zero;
+                        if (Slime)
+                        {
+                            Vector3 lookDir = cam.position - point;
+                            lookDir.y *= 0.35f;
+                            if (lookDir.sqrMagnitude > 0.01f)
+                                facing = Quaternion.Slerp(Root.transform.rotation, Quaternion.LookRotation(lookDir.normalized, Vector3.up), 1f - Mathf.Exp(-16f * dt));
+                        }
+                    }
+                    else
+                    {
+                        // Still flying in from far away: apply smooth local suction lead.
+                        Vector3 toAnchor = anchor - (point + pullVisualOffset);
+                        float dist = toAnchor.magnitude;
+                        float serverPull = dist > .01f ? Vector3.Dot(velocity, toAnchor / dist) : 0f;
+                        if (serverPull < 10f && dist > .5f)
+                        {
+                            float step = (10f - Mathf.Max(0f, serverPull)) * .65f * dt;
+                            pullVisualOffset += (toAnchor / dist) * Mathf.Min(step, dist - .35f);
+                            float maxLead = Mathf.Min(1.4f, Mathf.Max(0f, dist - .35f));
+                            if (pullVisualOffset.sqrMagnitude > maxLead * maxLead)
+                                pullVisualOffset = pullVisualOffset.normalized * maxLead;
+                        }
+                        else
+                        {
+                            pullVisualOffset = Vector3.Lerp(pullVisualOffset, Vector3.zero, 1f - Mathf.Exp(-14f * dt));
+                        }
+                        point += pullVisualOffset;
+                    }
+                }
+                else
+                {
+                    if (holdBlend > 0.001f)
+                    {
+                        holdBlend = dt > 0f && dt < .1f ? Mathf.MoveTowards(holdBlend, 0f, 8f * dt) : 0f;
+                        if (HasRendered && holdBlend > 0.001f)
+                            point = Vector3.Lerp(point, LastPoint, holdBlend * 0.5f);
+                    }
+                    if (pulling && HasPullNozzle && dt > 0f && dt < .1f)
+                    {
+                        Vector3 toNozzle = PullNozzle - (point + pullVisualOffset);
+                        float dist = toNozzle.magnitude;
+                        float serverPull = dist > .01f ? Vector3.Dot(velocity, toNozzle / dist) : 0f;
+                        if (serverPull < 8f && dist > .45f)
+                        {
+                            float step = (8f - Mathf.Max(0f, serverPull)) * .55f * dt;
+                            pullVisualOffset += (toNozzle / dist) * Mathf.Min(step, dist - .35f);
+                            float maxLead = Mathf.Min(1.1f, Mathf.Max(0f, dist - .35f));
+                            if (pullVisualOffset.sqrMagnitude > maxLead * maxLead)
+                                pullVisualOffset = pullVisualOffset.normalized * maxLead;
+                        }
+                        else
+                        {
+                            pullVisualOffset = Vector3.Lerp(pullVisualOffset, Vector3.zero, 1f - Mathf.Exp(-14f * dt));
+                        }
+                    }
+                    else if (pullVisualOffset.sqrMagnitude > 1e-6f)
+                    {
+                        pullVisualOffset = dt > 0f && dt < .1f
+                            ? Vector3.Lerp(pullVisualOffset, Vector3.zero, 1f - Mathf.Exp(-14f * dt))
+                            : Vector3.zero;
+                    }
+                    point += pullVisualOffset;
+                }
                 var delta = point - LastPoint;
                 bool continuous = HasRendered && delta.sqrMagnitude < 1f && dt > 0f && dt < .1f;
                 HasRendered = true;
                 LastPoint = point;
                 if (Slime)
                 {
-                    if (continuous) AnimateSlime(now, dt, listener, point, facing, velocity);
+                    if (continuous && holdBlend < 0.5f) AnimateSlime(now, dt, listener, point, facing, velocity);
                     if (Visual.Rig != null) Visual.Rig.Render(continuous ? dt : 0f);
-                    if (!continuous)
+                    if (!continuous || holdBlend >= 0.5f)
                     {
                         JellyHeight = JellySpeed = FallSpeed = 0f;
                         JellyLean = Vector3.zero;
@@ -66,12 +178,19 @@ namespace SlimeRancherMultiplayer
                     float ease = 1f - Mathf.Exp(-17f * dt);
                     Activity = Mathf.Lerp(Activity, Mathf.Clamp01(travel / dt) *
                         Mathf.Clamp01(1f - Mathf.Abs(velocity.y) * .55f), ease);
+                    if (Visual.BirdAnimator != null && Expression == 0)
+                    {
+                        bool grounded = Mathf.Abs(velocity.y) < .65f;
+                        Visual.BirdAnimator.SetBool("grounded",grounded);
+                        Visual.BirdAnimator.SetBool("walk",grounded && Activity > .16f);
+                        Visual.BirdAnimator.SetBool("peck",grounded && Activity < .1f && Mathf.Repeat(now + Root.GetInstanceID()%7,5f)<.55f);
+                    }
                     point.y += Mathf.Abs(Mathf.Sin(Step)) * Activity * .036f;
                     facing *= Quaternion.Euler(0, 0, Mathf.Sin(Step) * Activity * 5.5f);
                 }
                 Root.transform.SetPositionAndRotation(point, facing);
                 if(Hull!=null)Hull.Move();
-                if (Touch != null && now - LastUpdate > .8f) Touch.SetBlocked(true);
+                if (Touch != null && (now - LastUpdate > .8f || isLockedHold)) Touch.SetBlocked(true);
             }
 
             private void AnimateSlime(float now, float dt, Vector3 listener, Vector3 point,
@@ -132,7 +251,7 @@ namespace SlimeRancherMultiplayer
         internal void ExpireHarvests(float now)
         {
             expiredHarvests.Clear();
-            // Pending expires after one Unity frame. Bridge the 80 ms between
+            // Pending expires after one Unity frame. Bridge the gaps between
             // validated pulls, but never clear a simultaneous local vacuum.
             foreach (var request in harvestRequests)
             {
@@ -145,6 +264,48 @@ namespace SlimeRancherMultiplayer
             foreach (var harvest in expiredHarvests) harvestRequests.Remove(harvest);
         }
 
+        private struct VacuumPull
+        {
+            internal float Expires;
+            internal Vector3 Nozzle;
+        }
+
+        private readonly Dictionary<Rigidbody, VacuumPull> vacuumPulls = new Dictionary<Rigidbody, VacuumPull>();
+        private readonly List<Rigidbody> expiredPulls = new List<Rigidbody>();
+        private float lastPullUpdate;
+
+        internal void UpdateVacuumPulls(float now)
+        {
+            float elapsed = Mathf.Clamp(now - lastPullUpdate, 0f, .05f);
+            lastPullUpdate = now;
+            expiredPulls.Clear();
+            foreach (var request in vacuumPulls)
+            {
+                Rigidbody body = request.Key;
+                if (body == null || !body.gameObject.activeInHierarchy || body.isKinematic ||
+                    now >= request.Value.Expires)
+                {
+                    expiredPulls.Add(body);
+                    continue;
+                }
+                var vacuumable = body.GetComponent<Vacuumable>();
+                if (vacuumable == null || !vacuumable.canCapture() || vacuumable.isHeld() || vacuumable.isCaptive())
+                {
+                    expiredPulls.Add(body);
+                    continue;
+                }
+                SteerTowardNozzle(body, request.Value.Nozzle, elapsed);
+            }
+            foreach (var body in expiredPulls) vacuumPulls.Remove(body);
+        }
+
+        private static void SteerTowardNozzle(Rigidbody body, Vector3 nozzle, float elapsed)
+        {
+            Vector3 offset = nozzle - body.worldCenterOfMass;
+            Vector3 desired = Vector3.ClampMagnitude(offset * 10f, 24f);
+            body.velocity = Vector3.MoveTowards(body.velocity, desired, 135f * elapsed);
+        }
+
         private static bool CanHarvest(Transform actor, ActorModel model)
         {
             var crop = actor.GetComponent<ResourceCycle>();
@@ -152,9 +313,17 @@ namespace SlimeRancherMultiplayer
             return crop != null && crop.vacuumableWhenRipe && produce != null && produce.state == ResourceCycle.State.RIPE;
         }
 
-        private static bool CanBePulled(Transform actor, ActorModel model, Vacuumable vacuum, Rigidbody body)
+        private static bool CanBePulled(Transform actor, ActorModel model, Vacuumable vacuum, Rigidbody body, RemoteAvatar requester = null)
         {
-            if (vacuum == null || body == null || vacuum.size != Vacuumable.Size.NORMAL || vacuum.isHeld() || vacuum.isCaptive()) return false;
+            if (vacuum == null || body == null || vacuum.isCaptive()) return false;
+            bool large = IsHoldableLarge(model.ident) || vacuum.size != Vacuumable.Size.NORMAL;
+            if (vacuum.size != Vacuumable.Size.NORMAL && !IsHoldableLarge(model.ident)) return false;
+            if (vacuum.isHeld())
+            {
+                if (!large || requester == null) return false;
+                var grip = actor.GetComponent<GuestLargoGrip>();
+                return grip != null && grip.IsOwnedBy(requester);
+            }
             if (body.isKinematic) return CanHarvest(actor, model);
             return vacuum.enabled && vacuum.canCapture();
         }
@@ -185,34 +354,118 @@ namespace SlimeRancherMultiplayer
 #endif
         internal bool HasSnapshot { get { return lastSnapshot > 0; } }
 
+        internal static bool IsCrate(Identifiable.Id id)
+        {
+            return Identifiable.STANDARD_CRATE_CLASS.Contains(id)
+                || id == Identifiable.Id.DAILY_EXCHANGE_CRATE
+                || id == Identifiable.Id.SPECIAL_EXCHANGE_CRATE
+                || id == Identifiable.Id.CRATE_PARTY_01;
+        }
+
+        internal static bool IsHoldableLarge(Identifiable.Id id)
+        {
+            return Identifiable.IsLargo(id) || Identifiable.IsToy(id) || Identifiable.IsTarr(id)
+                || IsCrate(id) || id == Identifiable.Id.KOOKADOBA_BALL;
+        }
+
         internal static bool Supports(Identifiable.Id id)
         {
             return Identifiable.IsAnimal(id) || Identifiable.IsSlime(id) || Identifiable.IsPlort(id)
-                || Identifiable.IsFood(id) || Identifiable.IsToy(id) || Identifiable.IsCraft(id);
+                || Identifiable.IsFood(id) || Identifiable.IsToy(id) || Identifiable.IsCraft(id)
+                || IsCrate(id) || id == Identifiable.Id.KOOKADOBA_BALL
+                || Identifiable.IsEcho(id) || Identifiable.IsEchoNote(id)
+                || Identifiable.IsOrnament(id) || Identifiable.IsFashion(id)
+                || Identifiable.IsLiquid(id);
         }
 
-        internal long FindPullTarget(Ammo ammo, Ray aim)
+        internal const int PullLimit = 3;
+        private readonly float[] pullScores = new float[PullLimit];
+        internal long ActiveHeldLarge { get; private set; }
+        internal float ActiveHeldUntil { get; private set; }
+
+        internal int FindPullTargets(Ammo ammo, Ray aim, long[] targets)
         {
-            long target = 0;
-            float best = float.MaxValue;
+            int count=0;
+            float now=Time.realtimeSinceStartup;
+            // Stay locked onto an already-held Largo / Crate / Toy until released or launched.
+            if (ActiveHeldLarge != 0)
+            {
+                Mirror held;
+                if (mirrors.TryGetValue(ActiveHeldLarge, out held) && held.Root != null && !held.PullBlocked
+                    && held.Large && (held.Root.transform.position - aim.origin).sqrMagnitude < 25f)
+                {
+                    targets[0] = ActiveHeldLarge;
+                    return 1;
+                }
+                ActiveHeldLarge = 0;
+            }
             foreach (var pair in mirrors)
             {
                 Mirror mirror = pair.Value;
                 if (mirror.Root == null || mirror.PullBlocked) continue;
-                float score = AimScore(aim, mirror.Root.transform.position + Vector3.up * .12f);
-                if (score >= best || !ammo.CouldAddToSlot((Identifiable.Id)mirror.Species)) continue;
-                target = pair.Key;
-                best = score;
+                var kind = (Identifiable.Id)mirror.Species;
+                if (Identifiable.IsLiquid(kind)) continue;
+                bool large = mirror.Large;
+                var position = mirror.Root.transform.position;
+                bool pulling = mirror.PulledUntil > now;
+                if (pulling && large && (position-aim.origin).sqrMagnitude < 9f)
+                {
+                    targets[0]=pair.Key;
+                    return 1;
+                }
+                float score = AimScore(aim,position,pulling,large);
+                if (float.IsInfinity(score) || (!large && !ammo.CouldAddToSlot(kind))) continue;
+                if (pulling) score *= .7f;
+                int index=count;
+                while (index>0 && score<pullScores[index-1]) index--;
+                if (index>=PullLimit) continue;
+                count=Math.Min(count+1,PullLimit);
+                for (int j=count-1;j>index;j--)
+                {
+                    targets[j]=targets[j-1];
+                    pullScores[j]=pullScores[j-1];
+                }
+                targets[index]=pair.Key;
+                pullScores[index]=score;
             }
-            return target;
+            // If a large holdable (Largo, Crate, Toy, Tarr) is in the cone, allow pulling it cleanly
+            // without a stray plort or carrot cancelling it.
+            int kept=0;
+            long bestLarge = 0;
+            for(int j=0;j<count;j++)
+            {
+                bool large = mirrors[targets[j]].Large;
+                if (large)
+                {
+                    if (bestLarge == 0) bestLarge = targets[j];
+                    if (j == 0) { targets[0] = bestLarge; return 1; }
+                }
+                else targets[kept++]=targets[j];
+            }
+            if (kept == 0 && bestLarge != 0)
+            {
+                targets[0] = bestLarge;
+                return 1;
+            }
+            // If a large object is right in front of the nozzle (< 4m), prioritize grabbing it.
+            if (bestLarge != 0 && (mirrors[bestLarge].Root.transform.position - aim.origin).sqrMagnitude < 16f)
+            {
+                targets[0] = bestLarge;
+                return 1;
+            }
+            return kept;
         }
 
-        internal static float AimScore(Ray aim, Vector3 point)
+        internal static float AimScore(Ray aim, Vector3 point, bool pulling=false, bool large=false)
         {
             Vector3 offset = point - aim.origin;
             float depth = Vector3.Dot(offset, aim.direction);
-            if (depth <= .05f || depth > 8f) return float.PositiveInfinity;
-            float cone = .42f + depth * .10f;
+            if (pulling && offset.sqrMagnitude < (large ? 9f : 3.24f)) return 0f;
+            float maxDepth = large ? 12f : 9.5f;
+            if (depth <= .05f || depth > maxDepth) return float.PositiveInfinity;
+            float cone = (large ? .85f : .66f) + depth * .21f;
+            // Keep a tugged vegetable in the cone as the native ejection impulse lifts it.
+            if (pulling) cone += .85f;
             float lateral = (offset - aim.direction * depth).sqrMagnitude;
             if (lateral > cone * cone) return float.PositiveInfinity;
             return lateral / (cone * cone) + depth * .035f;
@@ -223,34 +476,48 @@ namespace SlimeRancherMultiplayer
             return new EntityMirrors().Pull(scene, target, start, null);
         }
 
-        internal bool Pull(SceneContext scene, long target, Vector3 start, GuestBag bag)
+        internal bool Pull(SceneContext scene, long target, Vector3 start, GuestBag bag, RemoteAvatar requester = null)
         {
             ActorModel model;
-            if (!scene.GameModel.AllActors().TryGetValue(target, out model) || !Supports(model.ident)) return false;
+            if (!scene.GameModel.AllActors().TryGetValue(target, out model) || !Supports(model.ident) || Identifiable.IsLiquid(model.ident)) return false;
             var actor = (Transform)ActorTransform.GetValue(model);
             if (actor == null || !actor.gameObject.activeInHierarchy) return false;
             var vacuumable = actor.GetComponent<Vacuumable>();
             var body = actor.GetComponent<Rigidbody>();
-            if (!CanBePulled(actor, model, vacuumable, body) || (bag != null && !bag.CanTake(model.ident))) return false;
-            Vector3 from = start + Vector3.up * 1.1f;
+            bool large = IsHoldableLarge(model.ident) || (vacuumable != null && vacuumable.size != Vacuumable.Size.NORMAL);
+            if (!CanBePulled(actor, model, vacuumable, body, requester) || (!large && bag != null && !bag.CanTake(model.ident))) return false;
+            if (large && (requester == null || body.isKinematic)) return false;
+            Vector3 from = start + Vector3.up * (requester == null ? 1.1f : 1.55f);
             Vector3 point = actor.position;
-            var collider = actor.GetComponentInChildren<Collider>();
+            var collider = actor.GetComponent<Collider>();
+            if (collider == null || collider.isTrigger || !collider.enabled)
+                collider = actor.GetComponentInChildren<Collider>();
             if (collider != null && collider.enabled)
             {
-                point = collider.bounds.center;
-                if (body.isKinematic) point.y = collider.bounds.max.y;
+                var bounds=collider.bounds;
+                point=bounds.center;
+                // Aim at the exposed face rather than tracing through the bed or canopy.
+                if (body.isKinematic)
+                    point=Vector3.Lerp(bounds.center,bounds.ClosestPoint(from),.85f);
             }
-            // Keep the ray just above the crop's feet on slopes and planting beds.
-            point.y = Mathf.Max(point.y, actor.position.y + .12f);
             Vector3 movement = from - point;
-            if (movement.sqrMagnitude > 81f) return false;
+            float maxDistSq = large ? 196f : 110f;
+            if (movement.sqrMagnitude > maxDistSq) return false;
             foreach (var contact in Physics.RaycastAll(from, -movement.normalized, movement.magnitude,
                 Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore))
             {
                 if (contact.transform.IsChildOf(actor) || contact.transform.GetComponent<RemoteBody>() != null ||
                     contact.transform.GetComponent<ReplicaResources>() != null ||
                     (scene.Player != null && contact.transform.IsChildOf(scene.Player.transform))) continue;
+                var other = contact.transform.GetComponentInParent<Identifiable>();
+                if (other != null && Supports(other.id)) continue;
                 return false;
+            }
+            if (large)
+            {
+                var grip = actor.GetComponent<GuestLargoGrip>();
+                if (grip == null) grip = actor.gameObject.AddComponent<GuestLargoGrip>();
+                return grip.TryPull(requester,body,vacuumable);
             }
             if (body.isKinematic)
             {
@@ -258,21 +525,96 @@ namespace SlimeRancherMultiplayer
                 harvestRequests[vacuumable] = Time.realtimeSinceStartup + .25f;
                 return true;
             }
-            if (movement.sqrMagnitude <= 4f && bag != null)
+            if (movement.sqrMagnitude <= 5.29f && bag != null)
             {
                 if (!captures.Reserve(target, Time.frameCount) || !bag.Claim(target, model.ident)) return false;
+                vacuumPulls.Remove(body);
                 Destroyer.DestroyActor(actor.gameObject, "SRMP guest capture");
                 return true;
             }
-            body.velocity = movement.normalized * Mathf.Min(12f, movement.magnitude * 4f) + Vector3.up * 0.75f;
+            if (bag == null)
+                SteerTowardNozzle(body, from, .02f);
+            else
+            {
+                bool fresh = !vacuumPulls.ContainsKey(body);
+                vacuumPulls[body] = new VacuumPull { Nozzle = from, Expires = Time.realtimeSinceStartup + .14f };
+                if (fresh) SteerTowardNozzle(body, from, .02f);
+            }
             return true;
         }
 
-        internal void BuildSnapshot(SceneContext scene, ulong session, ulong recipient, Vector3 around, Action<byte[]> send, bool reliable=false)
+        internal bool LaunchHeld(SceneContext scene, long target, RemoteAvatar requester, Vector3 direction)
+        {
+            ActorModel model;
+            if (requester == null || !scene.GameModel.AllActors().TryGetValue(target, out model) || !Supports(model.ident)) return false;
+            var actor = (Transform)ActorTransform.GetValue(model);
+            if (actor == null || !actor.gameObject.activeInHierarchy) return false;
+            var grip = actor.GetComponent<GuestLargoGrip>();
+            float speed = 24f;
+            var hostVac = scene.Player == null ? null : scene.Player.GetComponentInChildren<WeaponVacuum>();
+            if (hostVac != null && hostVac.ejectSpeed > 1f) speed = hostVac.ejectSpeed;
+            if (grip != null) return grip.Launch(requester, direction, speed);
+            // Fallback if the guest launched within the first frame before grip attached.
+            var body = actor.GetComponent<Rigidbody>();
+            var vac = actor.GetComponent<Vacuumable>();
+            if (body == null || vac == null || body.isKinematic || vac.isHeld() || vac.isCaptive()) return false;
+            Vector3 eye = requester.Position + Vector3.up * 1.55f;
+            if ((actor.position - eye).sqrMagnitude > 20.25f) return false;
+            vac.PreventCaptureFor(.45f);
+            vac.Launch(Vacuumable.LaunchSource.PLAYER);
+            body.velocity = direction.normalized * speed;
+            return true;
+        }
+
+        internal void DropHeld(SceneContext scene, long target, RemoteAvatar requester)
+        {
+            ActorModel model;
+            if (requester == null || !scene.GameModel.AllActors().TryGetValue(target, out model)) return;
+            var actor = (Transform)ActorTransform.GetValue(model);
+            if (actor == null) return;
+            var grip = actor.GetComponent<GuestLargoGrip>();
+            if (grip != null) grip.Drop(requester);
+        }
+
+        internal void ApplyAirBurst(SceneContext scene, RemoteAvatar requester)
+        {
+            if (scene == null || requester == null || !requester.Here) return;
+            Vector3 origin = requester.Position + Vector3.up * 1.35f;
+            float radius = 10f;
+            float power = 20f;
+            var hostVac = scene.Player == null ? null : scene.Player.GetComponentInChildren<WeaponVacuum>();
+            if (hostVac != null)
+            {
+                if (hostVac.airBurstRadius > 1f) radius = hostVac.airBurstRadius;
+                if (hostVac.airBurstPower > 1f) power = hostVac.airBurstPower;
+                if (hostVac.airBurstFX != null)
+                    SRBehaviour.SpawnAndPlayFX(hostVac.airBurstFX, origin, Quaternion.identity);
+            }
+            float radiusSq = radius * radius;
+            foreach (var pair in scene.GameModel.AllActors())
+            {
+                if (!Supports(pair.Value.ident)) continue;
+                var actor = (Transform)ActorTransform.GetValue(pair.Value);
+                if (actor == null || !actor.gameObject.activeInHierarchy) continue;
+                Vector3 delta = actor.position - origin;
+                float distSq = delta.sqrMagnitude;
+                if (distSq < 0.01f || distSq > radiusSq) continue;
+                var body = actor.GetComponent<Rigidbody>();
+                if (body == null || body.isKinematic) continue;
+                var vac = actor.GetComponent<Vacuumable>();
+                if (vac != null && (vac.isHeld() || vac.isCaptive())) continue;
+                float falloff = 1f - Mathf.Sqrt(distSq) / radius;
+                Vector3 impulse = (delta.normalized + Vector3.up * 0.35f).normalized * (power * (0.4f + 0.6f * falloff));
+                body.AddForce(impulse, ForceMode.VelocityChange);
+            }
+        }
+
+        internal void BuildSnapshot(SceneContext scene, ulong session, ulong recipient, Vector3 around, Action<byte[]> send, bool reliable=false, RemoteAvatar recipientAvatar=null)
         {
             FindNearby(scene, around);
             nearby.Sort((a, b) => a.Distance.CompareTo(b.Distance));
             int count = 0;
+            int rigCount = 0;
             foreach (Candidate candidate in nearby)
             {
                 Vector3 position = candidate.Transform.position;
@@ -281,15 +623,28 @@ namespace SlimeRancherMultiplayer
                 Vector3 speed = body == null || body.isKinematic ? Vector3.zero : body.velocity;
                 var entry = new EntityState { Id = candidate.Actor.actorId, Species = (short)candidate.Actor.ident,
                     X = position.x, Y = position.y, Z = position.z, Yaw = angles.y, Pitch = angles.x, Roll = angles.z, VX = speed.x, VY = speed.y, VZ = speed.z };
-                entry.PullBlocked = !CanBePulled(candidate.Transform, candidate.Actor, candidate.Transform.GetComponent<Vacuumable>(), body);
+                entry.PullBlocked = !CanBePulled(candidate.Transform, candidate.Actor, candidate.Transform.GetComponent<Vacuumable>(), body, recipientAvatar);
                 if(Identifiable.IsSlime(candidate.Actor.ident))
                 {
                     var app=candidate.Transform.GetComponentInChildren<SlimeAppearanceApplicator>();
                     if(app!=null && (int)app.SlimeExpression<=20)entry.Expression=(byte)app.SlimeExpression;
-                    if (app != null) entry.RigPose = SlimeReplicaRig.Capture(candidate.Transform, app);
+                    // Keep every unreliable batch strictly below SteamNetworkingSockets' MTU (~1100-1200 bytes):
+                    // at most 4 rig poses (20 + 12*32 + 4*111 = 848 bytes max per packet).
+                    if (app != null && rigCount < 4 && candidate.Distance <= 256f)
+                    {
+                        entry.RigPose = SlimeReplicaRig.Capture(candidate.Transform, app);
+                        if (entry.RigPose != null) rigCount++;
+                    }
                     var contact = candidate.Transform.GetComponent<DamagePlayerOnTouch>();
                     if (contact != null && contact.enabled && !(bool)DamageBlocked.GetValue(contact))
                         entry.ContactDamage = (byte)Mathf.Clamp((int)DamageAmount.GetValue(contact), 0, byte.MaxValue);
+                }
+                else if (Identifiable.IsAnimal(candidate.Actor.ident))
+                {
+                    var bird = candidate.Transform.GetComponentInChildren<Animator>();
+                    if (bird != null && bird.isActiveAndEnabled && bird.runtimeAnimatorController != null)
+                        entry.Expression = (byte)(8 | (bird.GetBool("grounded") ? 1 : 0) |
+                            (bird.GetBool("walk") ? 2 : 0) | (bird.GetBool("peck") ? 4 : 0));
                 }
                 if (!EntityFrame.IsValid(entry)) continue;
                 records[count++] = entry;
@@ -359,7 +714,7 @@ namespace SlimeRancherMultiplayer
                     var root = CreateVisual(example, type);
                     root.transform.SetPositionAndRotation(position, rotation);
                     mirror = new Mirror { Root = root, Visual=root.GetComponent<ReplicaResources>(), Hull=root.GetComponent<SlimeHull>(), Species = entry.Species, LastPoint=position,
-                        Slime=Identifiable.IsSlime(type), Bird=Identifiable.IsAnimal(type) };
+                        Slime=Identifiable.IsSlime(type), Bird=Identifiable.IsAnimal(type), Large=IsHoldableLarge(type) };
                     if(mirror.Hull!=null)mirror.Hull.Move();
                     if (mirror.Slime && example != null)
                     {
@@ -369,6 +724,11 @@ namespace SlimeRancherMultiplayer
                     mirrors.Add(entry.Id, mirror);
                 }
                 mirror.PullBlocked = entry.PullBlocked;
+                if (mirror.Bird && mirror.Expression != entry.Expression)
+                {
+                    mirror.Expression = entry.Expression;
+                    mirror.Visual.SetBirdState(entry.Expression);
+                }
                 if (mirror.Slime)
                 {
                     mirror.Visual.SetExpression(entry.Expression);
@@ -399,13 +759,19 @@ namespace SlimeRancherMultiplayer
                 mirror.Track.Push(frame.Stamp,now,position,rotation,new Vector3(entry.VX,entry.VY,entry.VZ));
             }
 
+            // Partial batches still prove that the stream is alive.
+            if (HasSnapshot) lastSnapshot = now;
             if (snapshot == null) return false;
             removed.Clear();
             foreach (var pair in mirrors)
             {
                 Mirror mirror = pair.Value;
                 bool absent = WorldFrame.IsNewer(frame.Sequence, mirror.Sequence);
-                if (absent && now >= mirror.PulledUntil) removed.Add(pair.Key);
+                if (!absent) continue;
+                // Keep a short visual grace period for the reliable inventory reply.
+                // A missing actor must not renew its own grace period by winning aim again.
+                mirror.PullBlocked = true;
+                if (now >= mirror.PulledUntil) removed.Add(pair.Key);
             }
             foreach (long id in removed) { UnityEngine.Object.Destroy(mirrors[id].Root); mirrors.Remove(id); }
             lastSnapshot = now;
@@ -567,12 +933,13 @@ namespace SlimeRancherMultiplayer
         private static int CopyRenderers(GameObject prefab,GameObject root,ReplicaResources assets, bool bird = false)
         {
             int visible=0;
+            var nodes = bird ? new Dictionary<Transform,Transform>() : null;
             if (prefab != null)
             {
                 var app=prefab.GetComponentInChildren<SlimeAppearanceApplicator>(true);
                 var face=app==null || app.Appearance==null ? null : app.Appearance.Face;
                 // A flat replica has no LODGroup, so copying every tier draws overlapping bodies.
-                var nodes = bird ? new Dictionary<Transform,Transform>() : null;
+
                 var lowerLods = new HashSet<Renderer>();
                 foreach (var group in prefab.GetComponentsInChildren<LODGroup>(true))
                 {
@@ -649,6 +1016,21 @@ namespace SlimeRancherMultiplayer
                     visible++;
                 }
             }
+            if (bird && prefab != null)
+            {
+                foreach (var original in prefab.GetComponentsInChildren<Animator>(true))
+                {
+                    Transform anchor;
+                    if (original.runtimeAnimatorController == null || !nodes.TryGetValue(original.transform,out anchor)) continue;
+                    var animator = anchor.gameObject.AddComponent<Animator>();
+                    animator.avatar = original.avatar;
+                    animator.applyRootMotion = false;
+                    animator.runtimeAnimatorController = original.runtimeAnimatorController;
+                    animator.Rebind();
+                    animator.SetBool("grounded",true);
+                    assets.BirdAnimator = animator;
+                }
+            }
             return visible;
         }
 
@@ -675,7 +1057,19 @@ namespace SlimeRancherMultiplayer
             }
             if (scene == null || scene.Player == null) return;
             Vector3 listener = scene.Player.transform.position;
-            foreach (Mirror mirror in mirrors.Values) mirror.Render(now, Time.unscaledDeltaTime, listener);
+            Transform cam = Camera.main == null ? null : Camera.main.transform;
+            if (ActiveHeldLarge != 0 && now >= ActiveHeldUntil)
+            {
+                EndLocalHold(ActiveHeldLarge);
+            }
+            foreach (var pair in mirrors)
+                pair.Value.Render(now, Time.unscaledDeltaTime, listener, cam, pair.Key == ActiveHeldLarge ? ActiveHeldLarge : 0);
+        }
+
+        internal Animator ProbeBird(long id)
+        {
+            Mirror mirror;
+            return mirrors.TryGetValue(id,out mirror) ? mirror.Visual.BirdAnimator : null;
         }
 
         internal bool ProbeSlimeContact(long id, SceneContext scene)
@@ -696,10 +1090,69 @@ namespace SlimeRancherMultiplayer
             return lostHealth;
         }
 
-        internal void MarkPull(long id,float now)
+        internal bool NearLargo(long id, Vector3 eye)
         {
             Mirror mirror;
-            if (mirrors.TryGetValue(id,out mirror)) mirror.PulledUntil=now+.22f;
+            return mirrors.TryGetValue(id, out mirror) && mirror.Root != null &&
+                mirror.Large && (mirror.Root.transform.position - eye).sqrMagnitude < 12.25f;
+        }
+
+        internal void MarkPull(long id, float now)
+        {
+            Mirror mirror;
+            if (mirrors.TryGetValue(id, out mirror) && !mirror.PullBlocked) mirror.PulledUntil = now + .22f;
+        }
+
+        internal void MarkPull(long id, float now, Vector3 nozzle)
+        {
+            Mirror mirror;
+            if (mirrors.TryGetValue(id, out mirror) && !mirror.PullBlocked)
+            {
+                mirror.PulledUntil = now + .22f;
+                mirror.PullNozzle = nozzle;
+                mirror.HasPullNozzle = true;
+                if (mirror.Large)
+                {
+                    if (ActiveHeldLarge != 0 && ActiveHeldLarge != id) EndLocalHold(ActiveHeldLarge);
+                    ActiveHeldLarge = id;
+                    ActiveHeldUntil = now + .26f;
+                    mirror.HeldLock = true;
+                }
+            }
+        }
+
+        internal void EndLocalHold(long id)
+        {
+            Mirror mirror;
+            if (id != 0 && mirrors.TryGetValue(id, out mirror))
+            {
+                mirror.HeldLock = false;
+                mirror.PulledUntil = 0f;
+            }
+            if (ActiveHeldLarge == id)
+            {
+                ActiveHeldLarge = 0;
+                ActiveHeldUntil = 0f;
+            }
+        }
+
+        internal void BeginLocalLaunch(long id, Vector3 direction, float speed, float now)
+        {
+            Mirror mirror;
+            if (mirrors.TryGetValue(id, out mirror) && mirror.Root != null)
+            {
+                mirror.HeldLock = false;
+                mirror.PulledUntil = 0f;
+                mirror.LaunchPos = mirror.Root.transform.position;
+                mirror.LaunchVel = direction.normalized * speed;
+                mirror.LaunchStarted = now;
+                mirror.LaunchUntil = now + .18f;
+            }
+            if (ActiveHeldLarge == id)
+            {
+                ActiveHeldLarge = 0;
+                ActiveHeldUntil = 0f;
+            }
         }
 
         internal void Collect(long id, SceneContext scene)
@@ -728,7 +1181,11 @@ namespace SlimeRancherMultiplayer
         {
             foreach (Mirror mirror in mirrors.Values) if (mirror.Root != null) UnityEngine.Object.Destroy(mirror.Root);
             mirrors.Clear();
+            ActiveHeldLarge = 0;
+            ActiveHeldUntil = 0f;
             ExpireHarvests(float.PositiveInfinity);
+            vacuumPulls.Clear();
+            lastPullUpdate = 0;
             examples.Clear();
             captured.Clear();
             windows.Clear();
@@ -752,7 +1209,7 @@ namespace SlimeRancherMultiplayer
         }
         private void LateUpdate()
         {
-            float t=(Time.realtimeSinceStartup-began)/.145f;
+            float t=(Time.realtimeSinceStartup-began)/.085f;
             if (nozzle==null || t>=1) { Destroy(gameObject); return; }
             transform.position=Vector3.Lerp(start,nozzle.position,t*(.65f+.35f*t));
             transform.localScale=size*(1f-t*t);
@@ -775,6 +1232,14 @@ namespace SlimeRancherMultiplayer
             footPivot = new Vector3(0f, minY - body.position.y, 0f);
         }
 
+        internal Animator BirdAnimator;
+        internal void SetBirdState(byte state)
+        {
+            if (BirdAnimator == null || (state & 8)==0) return;
+            BirdAnimator.SetBool("grounded",(state & 1)!=0);
+            BirdAnimator.SetBool("walk",(state & 2)!=0);
+            BirdAnimator.SetBool("peck",(state & 4)!=0);
+        }
         internal void DeformSlime(Vector3 scale, Quaternion lean)
         {
             if (slimeBody == null || (Rig != null && Rig.HasPose)) return;

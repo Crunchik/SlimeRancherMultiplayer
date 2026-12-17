@@ -22,11 +22,16 @@ internal static class CloudUpdateChecks
         Check(release.Name==Path.GetFileName(args[1]),"Incorrect EXE name");
         Launcher.CloudUpdate.Verify(args[1],release);
         Reject(()=>Launcher.CloudUpdate.Parse(manifest.Replace("version=","version=../../")));
-        Reject(()=>Launcher.CloudUpdate.Parse(manifest.Replace("bytes=","bytes=9")));
+        Reject(()=>Launcher.CloudUpdate.Parse(Regex.Replace(manifest,@"bytes=\d+","bytes=33554433")));
+        var wrongSize=Launcher.CloudUpdate.Parse(Regex.Replace(manifest,@"bytes=\d+","bytes=1024"));
+        Reject(()=>Launcher.CloudUpdate.Verify(args[1],wrongSize));
         Reject(()=>Launcher.CloudUpdate.Parse(manifest+"url=https://bad.example"));
         release.Hash=new string('0',64);
         Reject(()=>Launcher.CloudUpdate.Verify(args[1],release));
         var original=Launcher.CloudUpdate.Parse(manifest);
+        Check(!Launcher.CloudUpdate.MatchesPublished(release,original),"Untrusted marker accepted");
+        Check(!Launcher.CloudUpdate.MatchesPublished(wrongSize,original),"Altered length accepted");
+        Check(Launcher.CloudUpdate.MatchesPublished(Launcher.CloudUpdate.Parse(manifest),original),"Valid marker refused");
         var profile=new Launcher.CloudUpdate(args[2]);
         Directory.CreateDirectory(args[2]);
         Directory.CreateDirectory(Path.Combine(args[2],"updates"));

@@ -1,6 +1,13 @@
-# Slime Rancher Multiplayer 0.9.16
+# Slime Rancher Multiplayer 0.9.23
 
-A network ranch preview for the original Slime Rancher. **F8** contains Ranch, Players, Chat and Settings pages. The build replicates player movement and the host's clock, shows nearby host actors such as chickens and slimes, and applies the host's plot types, upgrades, and crop types. A guest can pull eligible nearby actors with the game's vacuum binding. The host applies the physics.
+A network ranch preview for the original Slime Rancher. **F8** contains Ranch, Players, Chat and Settings pages. The build replicates player movement and the host's clock, shows nearby host actors (slimes, largos, chickens, crates, toys, echoes, ornaments, crops, plorts), and applies the host's plots, upgrades, doors, pods, switches, puzzle slots, oases, Slimepedia, and world progress. Guests can pull and shoot items, carry and launch largos/crates/toys, collect and spray water, trigger pulse wave, and interact with gates, pods, switches, and ranch plots. The host applies the physics.
+
+## Changes in 0.9.23
+
+- Fixed slime and vacuum delay by keeping unreliable `EntityFrame` packets under SteamNetworkingSockets' MTU, switching away from `NoDelay` drops, increasing snapshot cadence, adding instant local suction response, and keeping the host active in background.
+- Full guest support for largos (native `Vacuumable.hold()` + zero-lag nozzle lock + LMB launch), breakable crates, slime toys, kookadoba balls, echoes, ornaments, fashions, and water/ancient water collection and spraying.
+- Added world sync for treasure pods, switches, puzzle slots, oases, Slimepedia, world progress, vac air burst, and guest gate/pod/switch/plot actions.
+- Replaced the embedded native C++ icon DLL (`LoadLibraryEx`/`%TEMP%`) with pure managed GDI+ icons, standard ZIP mod packaging, `AssemblyInfo`, and an `asInvoker` manifest to minimize VirusTotal/Windows Defender false positives.
 
 ## Changes in 0.9.16
 
@@ -27,7 +34,7 @@ Both players must use the same EXE. Protocol `srmp/14` requires the same version
 ## Install
 
 1. Install the original Windows Steam game. Build `20421381` was used for development.
-2. Each player opens the `0.9.16` version of `SlimeRancherMultiplayer-0.9.16.exe`. Press **Играть** in the Russian launcher. The launcher downloads SRML, creates a separate game copy, and uses `%LOCALAPPDATA%\SlimeRancherMultiplayer\multiplayer-profile` for mod saves.
+2. Each player opens the `0.9.23` version of `SlimeRancherMultiplayer-0.9.23.exe`. Press **Играть** in the Russian launcher. The launcher downloads SRML, creates a separate game copy, and uses `%LOCALAPPDATA%\SlimeRancherMultiplayer\multiplayer-profile` for mod saves.
 3. First launch needs about 2 GB on the system drive. Use the same EXE for subsequent launches. Manual installation requires [SRML 0.2.1c](https://github.com/SlimeRancherModding/SRML/releases/tag/v0.2.1), the mod folder under `SRML/Mods`, and a separate profile path with `-srmp-profile`.
 
 ## Mods

@@ -18,6 +18,124 @@ namespace SlimeRancherMultiplayer
         private int receivedSnapshots;
         private bool sentCapture;
 
+        private bool harvestPair;
+        private Vector3 cropEye;
+        private RemoteAvatar cropGuest;
+        private bool eyeReady;
+        private int cropRequests;
+        private readonly long[] cropTargets = new long[EntityMirrors.PullLimit];
+        private readonly System.Collections.Generic.Dictionary<long,WorldFrame> receipts =
+            new System.Collections.Generic.Dictionary<long,WorldFrame>();
+
+        private System.Collections.IEnumerator PlaceProduce(SceneContext scene)
+        {
+            cropEye = scene.Player.transform.position + Vector3.up*10f;
+            foreach (var id in new[]{Identifiable.Id.CARROT_VEGGIE,Identifiable.Id.POGO_FRUIT})
+            {
+                var point=cropEye + Vector3.up*(id==Identifiable.Id.CARROT_VEGGIE ? -4.5f : 4.5f);
+                var stem=new GameObject("Pair stem");
+                stem.transform.position=point;
+                stem.AddComponent<Rigidbody>().isKinematic=true;
+                var joint=stem.AddComponent<FixedJoint>();
+                var food=SRBehaviour.InstantiateActor(GameContext.Instance.LookupDirector.GetPrefab(id),
+                    scene.RegionRegistry.GetCurrentRegionSetId(),point,Quaternion.identity);
+                yield return null;
+                var crop=food.GetComponent<ResourceCycle>();
+                crop.Attach(joint,null,null);
+                crop.ImmediatelyRipen(1f);
+            }
+            cropGuest=new RemoteAvatar("Probe");
+            cropGuest.Apply(new WorldFrame {X=cropEye.x,Y=cropEye.y-1.55f,Z=cropEye.z,
+                Flags=PoseFlags.Vacuuming,Region=(byte)scene.RegionRegistry.GetCurrentRegionSetId()},Time.realtimeSinceStartup);
+            eyeReady=true;
+        }
+
+        private bool ProbeCrops(SceneContext scene)
+        {
+            float now=Time.realtimeSinceStartup;
+            var ammo=scene.PlayerState.Ammo;
+            if (source)
+            {
+                probeMirrors.ExpireHarvests(now);
+                probeMirrors.UpdateVacuumPulls(now);
+            }
+            else probeMirrors.Tick(scene);
+            if(eyeReady && now>=nextPair)
+            {
+                nextPair=now+.074f;
+                if(source)
+                {
+                    PairSend(WorldFrame.Encode(new WorldFrame {Session=41,Kind=WorldMessage.Pose,
+                        X=cropEye.x,Y=cropEye.y,Z=cropEye.z}));
+                    probeMirrors.BuildSnapshot(scene,41,2,cropEye,PairSend,true);
+                    foreach(var receipt in receipts.Values)PairSend(WorldFrame.Encode(receipt));
+                }
+                else
+                {
+                    var aim=new Ray(cropEye,ammo.GetCount(Identifiable.Id.CARROT_VEGGIE)==0 ? Vector3.down : Vector3.up);
+                    int n=probeMirrors.FindPullTargets(ammo,aim,cropTargets);
+                    for(int i=0;i<n;i++)
+                    {
+                        probeMirrors.MarkPull(cropTargets[i],now);
+                        if(++cropRequests%4!=0)
+                            PairSend(WorldFrame.Encode(new WorldFrame{Session=41,Kind=WorldMessage.Pull,Actor=cropTargets[i]}));
+                    }
+                }
+            }
+            for(int i=0;i<256 && pair.Available>0;i++)
+            {
+                IPEndPoint remote=null;
+                byte[] packet;
+                try {packet=pair.Receive(ref remote);}
+                catch(SocketException e){if(e.SocketErrorCode==SocketError.ConnectionReset)continue;throw;}
+                EntityFrame snap;
+                if(!source && EntityFrame.TryDecode(packet,out snap) && snap.Session==41)
+                {
+                    probeMirrors.Receive(snap,scene);
+                    continue;
+                }
+                WorldFrame f;
+                if(!WorldFrame.TryDecode(packet,out f) || f.Session!=41)continue;
+                if(!source && f.Kind==WorldMessage.Pose)
+                {
+                    cropEye=new Vector3(f.X,f.Y,f.Z);
+                    eyeReady=true;
+                }
+                if(source && eyeReady && f.Kind==WorldMessage.Pull && !receipts.ContainsKey(f.Actor))
+                {
+                    probeBag.Changed=Identifiable.Id.NONE;
+                    bool moved=probeMirrors.Pull(scene,f.Actor,cropGuest.Position,probeBag,cropGuest);
+                    if (moved && probeBag.Changed!=Identifiable.Id.NONE)
+                    {
+                        var state=probeBag.State(41,probeBag.Changed);
+                        state.Actor=f.Actor;
+                        receipts.Add(f.Actor,state);
+                        Debug.Log("[PAIR] collected "+probeBag.Changed);
+                    }
+                }
+                if(!source && f.Kind==WorldMessage.Inventory && !receipts.ContainsKey(f.Actor))
+                {
+                    if(!GuestBag.Apply(ammo,f))throw new Exception("Crop inventory mismatch");
+                    receipts.Add(f.Actor,f);
+                    probeMirrors.Collect(f.Actor,scene);
+                    if(ammo.GetCount(Identifiable.Id.CARROT_VEGGIE)==1 && ammo.GetCount(Identifiable.Id.POGO_FRUIT)==1)
+                    {
+                        for(int j=0;j<3;j++)PairSend(WorldFrame.Encode(new WorldFrame{Session=41,Kind=WorldMessage.Baseline}));
+                        pair.Close();
+                        EndSmoke(true,"[PAIR] carrot from above, pogo from below, requests="+cropRequests+" omitted="+cropRequests/4);
+                        return true;
+                    }
+                }
+                if(source && f.Kind==WorldMessage.Baseline && receipts.Count==2)
+                {
+                    pair.Close();
+                    EndSmoke(true,"[PAIR] both crops acknowledged");
+                    return true;
+                }
+            }
+            return true;
+        }
+
         private bool PairProbe(SceneContext scene)
         {
             if(pair==null)
@@ -26,11 +144,25 @@ namespace SlimeRancherMultiplayer
                 int ix=Array.IndexOf(args,"-srmp-pair");
                 if(!localPreview || ix<0)return false;
                 source=args[ix+1]=="host";
+                var market=RanchSession.Balance(scene,scene.PlayerState.GetCurrency(),41);
+                WorldFrame copy;
+                if(!WorldFrame.TryDecode(WorldFrame.Encode(market),out copy) || copy.Plorts==null || copy.Plorts.Length<2)
+                    throw new Exception("Missing plort prices");
+                copy.Prices[0]=23;
+                copy.Prices[1]=57;
+                RanchSession.ApplyBalance(scene,copy);
+                if(scene.EconomyDirector.GetCurrValue((Identifiable.Id)copy.Plorts[0])!=23 ||
+                   scene.EconomyDirector.GetCurrValue((Identifiable.Id)copy.Plorts[1])!=57)
+                    throw new Exception("Market price mismatch");
+                RanchSession.ApplyBalance(scene,market);
+                Debug.Log("[PAIR] market round trip "+copy.Plorts.Length);
                 int port=int.Parse(args[ix+2]);
                 pair=new UdpClient(new IPEndPoint(IPAddress.Loopback,source?port:port+1));
                 pair.Connect(IPAddress.Loopback,source?port+1:port);
                 // Windows reports ICMP resets until the other game has finished loading.
-                if(source)
+                harvestPair=Array.IndexOf(args,"-srmp-harvest-pair")>=0;
+                if (harvestPair && source) StartCoroutine(PlaceProduce(scene));
+                if(source && !harvestPair)
                 {
                     testId=Identifiable.GetActorId(smokeHen);
                     smokeHen.transform.position=scene.Player.transform.position+Vector3.up*3;
@@ -38,6 +170,7 @@ namespace SlimeRancherMultiplayer
                 }
                 Debug.Log("[PAIR] "+args[ix+1]+" ready");
             }
+            if(harvestPair)return ProbeCrops(scene);
             if(Time.realtimeSinceStartup>=nextPair)
             {
                 nextPair=Time.realtimeSinceStartup+.15f;

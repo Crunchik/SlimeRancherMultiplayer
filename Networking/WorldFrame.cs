@@ -3,7 +3,7 @@ using System.IO;
 
 namespace SlimeRancherMultiplayer
 {
-    internal enum WorldMessage : byte { Offer = 2, Stop = 3, Pose = 4, Clock = 6, Pull = 7, Ready = 9, Baseline = 10, Inventory = 11, Release = 12, Currency = 14, Refresh = 15, TutorialShot = 18, TutorialCorral = 19 }
+    internal enum WorldMessage : byte { Offer = 2, Stop = 3, Pose = 4, Clock = 6, Pull = 7, Ready = 9, Baseline = 10, Inventory = 11, Release = 12, Currency = 14, Refresh = 15, TutorialShot = 18, TutorialCorral = 19, LaunchHeld = 20, DropHeld = 21, AirBurst = 22, TakeLiquid = 23 }
 
     internal static class PoseFlags
     {
@@ -11,7 +11,8 @@ namespace SlimeRancherMultiplayer
         internal const byte Shooting = 2;
         internal const byte Grounded = 4;
         internal const byte Sprinting = 8;
-        internal const byte All = 15;
+        internal const byte Jetpack = 16;
+        internal const byte All = 31;
     }
 
     internal struct WorldFrame
@@ -35,6 +36,8 @@ namespace SlimeRancherMultiplayer
                 && Math.Abs(a.VY-b.VY)<.03f && Math.Abs(a.VZ-b.VZ)<.03f;
         }
         internal int Currency;
+        internal short[] Plorts;
+        internal float[] Prices, Previous;
 
         internal static byte[] Encode(WorldFrame frame)
         {
@@ -61,9 +64,26 @@ namespace SlimeRancherMultiplayer
                     writer.Write((byte)0); // Reserved.
                 }
                 if (frame.Kind == WorldMessage.Clock) writer.Write(frame.WorldTime);
-                if (frame.Kind == WorldMessage.Pull) writer.Write(frame.Actor);
-                if (frame.Kind == WorldMessage.Currency) writer.Write(frame.Currency);
-                if (frame.Kind == WorldMessage.TutorialShot) writer.Write(frame.Species);
+                if (frame.Kind == WorldMessage.Pull || frame.Kind == WorldMessage.DropHeld) writer.Write(frame.Actor);
+                if (frame.Kind == WorldMessage.LaunchHeld)
+                {
+                    writer.Write(frame.Actor);
+                    writer.Write(frame.X);
+                    writer.Write(frame.Y);
+                    writer.Write(frame.Z);
+                }
+                if (frame.Kind == WorldMessage.Currency)
+                {
+                    writer.Write(frame.Currency);
+                    if (frame.Plorts != null)
+                        for (int i=0;i<frame.Plorts.Length;i++)
+                        {
+                            writer.Write(frame.Plorts[i]);
+                            writer.Write(frame.Prices[i]);
+                            writer.Write(frame.Previous[i]);
+                        }
+                }
+                if (frame.Kind == WorldMessage.TutorialShot || frame.Kind == WorldMessage.TakeLiquid) writer.Write(frame.Species);
                 if (frame.Kind == WorldMessage.Inventory || frame.Kind == WorldMessage.Release)
                 {
                     writer.Write(frame.Sequence);
@@ -84,13 +104,18 @@ namespace SlimeRancherMultiplayer
                 && kind != WorldMessage.Clock && kind != WorldMessage.Pull && kind != WorldMessage.Ready
                 && kind != WorldMessage.Baseline && kind != WorldMessage.Inventory && kind != WorldMessage.Release
                 && kind != WorldMessage.Currency && kind != WorldMessage.Refresh
-                && kind != WorldMessage.TutorialShot && kind != WorldMessage.TutorialCorral) return false;
+                && kind != WorldMessage.TutorialShot && kind != WorldMessage.TutorialCorral
+                && kind != WorldMessage.LaunchHeld && kind != WorldMessage.DropHeld
+                && kind != WorldMessage.AirBurst && kind != WorldMessage.TakeLiquid) return false;
             int expected = kind == WorldMessage.Inventory ? 24
                 : kind == WorldMessage.Release ? 27
+                : kind == WorldMessage.LaunchHeld ? 29
                 : kind == WorldMessage.Pose ? 57
                 : kind == WorldMessage.Currency ? 13
-                : kind == WorldMessage.TutorialShot ? 11
-                : (kind == WorldMessage.Clock || kind == WorldMessage.Pull) ? 17 : 9;
+                : (kind == WorldMessage.TutorialShot || kind == WorldMessage.TakeLiquid) ? 11
+                : (kind == WorldMessage.Clock || kind == WorldMessage.Pull || kind == WorldMessage.DropHeld) ? 17 : 9;
+            if (kind == WorldMessage.Currency && bytes.Length > expected && bytes.Length <= 653 &&
+                (bytes.Length-expected)%10 == 0) expected=bytes.Length;
             if (bytes.Length != expected) return false;
             using (var buffer = new MemoryStream(bytes, false))
             using (var reader = new BinaryReader(buffer))
@@ -98,7 +123,7 @@ namespace SlimeRancherMultiplayer
                 frame.Kind = (WorldMessage)reader.ReadByte();
                 frame.Session = reader.ReadUInt64();
                 if (frame.Session == 0) return false;
-                if (kind == WorldMessage.TutorialShot)
+                if (kind == WorldMessage.TutorialShot || kind == WorldMessage.TakeLiquid)
                 {
                     frame.Species = reader.ReadInt16();
                     return frame.Species > 0;
@@ -108,15 +133,37 @@ namespace SlimeRancherMultiplayer
                     frame.WorldTime = reader.ReadDouble();
                     return frame.WorldTime >= 0 && frame.WorldTime <= 86400d * 100000;
                 }
-                if (kind == WorldMessage.Pull)
+                if (kind == WorldMessage.Pull || kind == WorldMessage.DropHeld)
                 {
                     frame.Actor = reader.ReadInt64();
                     return frame.Actor >= 2;
                 }
+                if (kind == WorldMessage.LaunchHeld)
+                {
+                    frame.Actor = reader.ReadInt64();
+                    frame.X = reader.ReadSingle();
+                    frame.Y = reader.ReadSingle();
+                    frame.Z = reader.ReadSingle();
+                    float len = frame.X * frame.X + frame.Y * frame.Y + frame.Z * frame.Z;
+                    return frame.Actor >= 2 && len > 0.98f && len < 1.02f;
+                }
                 if (kind == WorldMessage.Currency)
                 {
                     frame.Currency = reader.ReadInt32();
-                    return frame.Currency >= 0 && frame.Currency <= 1000000000;
+                    if (frame.Currency < 0 || frame.Currency > 1000000000) return false;
+                    int n=(expected-13)/10;
+                    if(n==0) return true;
+                    frame.Plorts=new short[n];
+                    frame.Prices=new float[n];
+                    frame.Previous=new float[n];
+                    for(int i=0;i<n;i++)
+                    {
+                        frame.Plorts[i]=reader.ReadInt16();
+                        float a=frame.Prices[i]=reader.ReadSingle();
+                        float b=frame.Previous[i]=reader.ReadSingle();
+                        if(frame.Plorts[i]<=0 || !(a>=0 && a<=1000000 && b>=-1 && b<=1000000)) return false;
+                    }
+                    return true;
                 }
                 if (kind == WorldMessage.Inventory || kind == WorldMessage.Release)
                 {

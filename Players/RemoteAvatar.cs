@@ -25,6 +25,8 @@ namespace SlimeRancherMultiplayer
         private bool placed;
         internal uint Sequence { get; private set; }
         internal float LastReceived { get; private set; }
+        internal Vector3 Aim;
+        internal byte InputFlags;
         internal Vector3 Position { get { return destination; } }
 
         internal RemoteAvatar(string name)
@@ -184,6 +186,8 @@ namespace SlimeRancherMultiplayer
         {
             if(Region!=frame.Region){track.Reset();placed=false;}
             Region=frame.Region;
+            Aim = Quaternion.Euler(frame.Pitch,frame.Yaw,0)*Vector3.forward;
+            InputFlags = frame.Flags;
             destination = new Vector3(frame.X, frame.Y, frame.Z);
             var rotation = Quaternion.Euler(0, frame.Yaw, 0);
             track.Push(frame.Stamp, now, destination, rotation, new Vector3(frame.VX, frame.VY, frame.VZ));
@@ -230,7 +234,60 @@ namespace SlimeRancherMultiplayer
         private Quaternion[] original;
         private bool modified;
         private float aimBlend;
-        private bool grounded = true;
+        private bool grounded = true, thrust;
+        private float power;
+        private Material exhaustMaterial;
+        private readonly LineRenderer[] jets = new LineRenderer[2];
+
+        private void UpdateExhaust()
+        {
+            if (power < .001f)
+            {
+                foreach (var jet in jets) if (jet != null) jet.enabled = false;
+                return;
+            }
+            if (exhaustMaterial == null)
+            {
+                var shader = Shader.Find("Sprites/Default");
+                if (shader == null) return;
+                exhaustMaterial = new Material(shader);
+            }
+            for (int i=0;i<jets.Length;i++)
+            {
+                float side = i==0 ? -1f : 1f;
+                var jet = jets[i];
+                if (jet == null)
+                {
+                    jet = jets[i] = new GameObject("SRMP jet").AddComponent<LineRenderer>();
+                    jet.transform.SetParent(avatarRoot,false);
+                    jet.sharedMaterial = exhaustMaterial;
+                    jet.useWorldSpace = false;
+                    jet.positionCount = 3;
+                    jet.numCapVertices = 5;
+                    jet.startColor = new Color(.88f,1f,1f,.96f);
+                    var gradient = new Gradient();
+                    gradient.SetKeys(new[]{new GradientColorKey(Color.white,0f),new GradientColorKey(new Color(.2f,1f,1f),.32f),new GradientColorKey(new Color(.05f,.52f,1f),1f)},
+                        new[]{new GradientAlphaKey(1f,0f),new GradientAlphaKey(.91f,.52f),new GradientAlphaKey(0f,1f)});
+                    jet.colorGradient = gradient;
+                    jet.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                    jet.receiveShadows = false;
+                }
+                jet.enabled = true;
+                var start = new Vector3(side*.135f,1.15f,-.51f);
+                float pulse = Mathf.Sin(Time.time*34f+i*2f);
+                var plume = new Vector3(side*.105f,-.94f-.08f*pulse,-.37f) * power;
+                jet.startWidth = (.155f+.012f*pulse)*power;
+                jet.endWidth = .018f*power;
+                jet.SetPosition(0,start);
+                jet.SetPosition(1,start+plume*.42f);
+                jet.SetPosition(2,start+plume);
+            }
+        }
+
+        private void OnDestroy()
+        {
+            if (exhaustMaterial != null) Object.Destroy(exhaustMaterial);
+        }
         private bool vacuuming;
         private bool sprinting;
         private bool wasShooting;
@@ -268,7 +325,8 @@ namespace SlimeRancherMultiplayer
             targetPitch = Mathf.Clamp(pitch, -75f, 75f);
             vacuuming = (flags & PoseFlags.Vacuuming) != 0;
             bool shooting = (flags & PoseFlags.Shooting) != 0;
-            grounded = (flags & PoseFlags.Grounded) != 0;
+            thrust = (flags & PoseFlags.Jetpack) != 0;
+            grounded = !thrust && (flags & PoseFlags.Grounded) != 0;
             sprinting = (flags & PoseFlags.Sprinting) != 0;
 
             if (vacConeObj != null && vacConeObj.activeSelf != vacuuming)
@@ -297,6 +355,8 @@ namespace SlimeRancherMultiplayer
             smoothedSpeed = Mathf.Lerp(smoothedSpeed, speed, blend);
             if (speed > .12f) strideDirection = Vector3.Lerp(strideDirection, planar.normalized, blend);
             walkBlend = Mathf.MoveTowards(walkBlend, grounded ? Mathf.InverseLerp(.12f, 1.5f, smoothedSpeed) : 0f, deltaTime * 7f);
+            power = Mathf.MoveTowards(power, thrust ? 1f : 0f, deltaTime * (thrust ? 8f : 6f));
+            UpdateExhaust();
             airBlend = Mathf.MoveTowards(airBlend, grounded ? 0f : 1f, deltaTime * 8f);
             smoothedPitch = Mathf.Lerp(smoothedPitch, targetPitch, blend);
             aimBlend = Mathf.MoveTowards(aimBlend, vacuuming || wasShooting ? 1f : 0f, deltaTime * 9f);
@@ -343,10 +403,14 @@ namespace SlimeRancherMultiplayer
             if (spine1 != null)
             {
                 spine1.Rotate(up, -8f * sway * strideDirection.z, Space.World);
-                spine1.Rotate(right, lean * walkBlend * strideDirection.z + 5f * airBlend, Space.World);
+                spine1.Rotate(right, lean * walkBlend * strideDirection.z + 5f * airBlend + power*(10f+4f*strideDirection.z), Space.World);
                 spine1.Rotate(avatarRoot.forward, -lean * walkBlend * strideDirection.x, Space.World);
             }
-            if (shoulder != null) shoulder.Rotate(right, sway * strideDirection.z * 26f, Space.World);
+            if (shoulder != null)
+            {
+                shoulder.Rotate(right, sway * strideDirection.z * 26f + 18f*power, Space.World);
+                shoulder.Rotate(avatarRoot.forward, -22f*power, Space.World);
+            }
             float active = Mathf.Max(walkBlend,airBlend,aimBlend);
             if (spine1 != null && head != null)
             {
@@ -383,6 +447,8 @@ namespace SlimeRancherMultiplayer
                 + new Vector3(strideDirection.x*.63f, 0, strideDirection.z) * offset * reach;
             var target = Vector3.Lerp(foot.position, avatarRoot.TransformPoint(step), walkBlend);
             target = Vector3.Lerp(target, avatarRoot.TransformPoint(new Vector3(side*.16f,.31f-side*.055f,-.09f-side*.18f)),airBlend);
+            var flying = new Vector3(side*.205f,.39f + side*.065f + .024f*Mathf.Sin(Time.time*5f+side),-.33f + side*.09f);
+            target = Vector3.Lerp(target, avatarRoot.TransformPoint(flying), power);
             float a = Vector3.Distance(knee.position, hip.position);
             float b = Vector3.Distance(foot.position, knee.position);
             Vector3 axis = (target - hip.position).normalized;
