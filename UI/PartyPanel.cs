@@ -85,7 +85,19 @@ namespace SlimeRancherMultiplayer
                 menuAction=()=>{russified=!russified;PlayerPrefs.SetInt("SRMP.ru",russified?1:0);};
             if(Button("motion",reduceMotion?L("Анимация выключена","Motion off"):L("Анимация включена","Motion on"),false,GUILayout.Height(46)))
                 menuAction=ToggleMotion;
-            GUILayout.Space(12);
+            bool isGuest = service != null && service.InLobby && !service.IsHost;
+            string dupeLabel = RanchSession.AllowDupe
+                ? L("Дюп ключей и предметов: ВКЛ","Key & item duping: ON")
+                : L("Дюп ключей и предметов: ВЫКЛ","Key & item duping: OFF");
+            if (isGuest)
+                GUILayout.Label(dupeLabel + L(" (настройка хоста)"," (host setting)"), theme.Small, GUILayout.Height(26));
+            else if (Button("dupe", dupeLabel, RanchSession.AllowDupe, GUILayout.Height(44)))
+                menuAction = () =>
+                {
+                    RanchSession.SetAllowDupe(!RanchSession.AllowDupe);
+                    if (ranch != null) ranch.BroadcastDupeSetting();
+                };
+            GUILayout.Space(8);
             GUILayout.Label(L("Соединение","Connection"),theme.Section);
             if(Button("diagnostics",diagnostics?L("Скрыть статистику","Hide network stats"):L("Показать статистику","Show network stats"),diagnostics,GUILayout.Height(44)))
                 menuAction=()=>{diagnostics=!diagnostics;nextStats=0;PlayerPrefs.SetInt("SRMP.stats",diagnostics?1:0);};

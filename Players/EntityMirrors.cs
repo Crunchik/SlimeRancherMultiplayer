@@ -374,8 +374,7 @@ namespace SlimeRancherMultiplayer
                 || Identifiable.IsFood(id) || Identifiable.IsToy(id) || Identifiable.IsCraft(id)
                 || IsCrate(id) || id == Identifiable.Id.KOOKADOBA_BALL
                 || Identifiable.IsEcho(id) || Identifiable.IsEchoNote(id)
-                || Identifiable.IsOrnament(id) || Identifiable.IsFashion(id)
-                || Identifiable.IsLiquid(id);
+                || Identifiable.IsOrnament(id) || Identifiable.IsFashion(id);
         }
 
         internal const int PullLimit = 3;
@@ -576,19 +575,22 @@ namespace SlimeRancherMultiplayer
             if (grip != null) grip.Drop(requester);
         }
 
-        internal void ApplyAirBurst(SceneContext scene, RemoteAvatar requester)
+        internal void ApplyAirBurst(SceneContext scene, RemoteAvatar requester, Vector3 aim)
         {
             if (scene == null || requester == null || !requester.Here) return;
-            Vector3 origin = requester.Position + Vector3.up * 1.35f;
+            Vector3 forward = aim.sqrMagnitude > 0.01f ? aim.normalized : (requester.Aim.sqrMagnitude > 0.01f ? requester.Aim.normalized : Vector3.forward);
+            Vector3 origin = requester.Position + Vector3.up * 1.45f + forward * 0.55f;
             float radius = 10f;
-            float power = 20f;
+            float power = 600f;
             var hostVac = scene.Player == null ? null : scene.Player.GetComponentInChildren<WeaponVacuum>();
             if (hostVac != null)
             {
-                if (hostVac.airBurstRadius > 1f) radius = hostVac.airBurstRadius;
-                if (hostVac.airBurstPower > 1f) power = hostVac.airBurstPower;
+                if (hostVac.airBurstRadius > 0.5f) radius = hostVac.airBurstRadius;
+                if (hostVac.airBurstPower > 0.5f) power = hostVac.airBurstPower;
                 if (hostVac.airBurstFX != null)
-                    SRBehaviour.SpawnAndPlayFX(hostVac.airBurstFX, origin, Quaternion.identity);
+                    SRBehaviour.SpawnAndPlayFX(hostVac.airBurstFX, origin, Quaternion.LookRotation(forward));
+                if (hostVac.vacBurstCue != null)
+                    SECTR_AudioSystem.Play(hostVac.vacBurstCue, origin, false);
             }
             float radiusSq = radius * radius;
             foreach (var pair in scene.GameModel.AllActors())
@@ -599,13 +601,12 @@ namespace SlimeRancherMultiplayer
                 Vector3 delta = actor.position - origin;
                 float distSq = delta.sqrMagnitude;
                 if (distSq < 0.01f || distSq > radiusSq) continue;
+                if (Vector3.Dot(forward, delta / Mathf.Sqrt(distSq)) < -0.25f) continue;
                 var body = actor.GetComponent<Rigidbody>();
                 if (body == null || body.isKinematic) continue;
                 var vac = actor.GetComponent<Vacuumable>();
                 if (vac != null && (vac.isHeld() || vac.isCaptive())) continue;
-                float falloff = 1f - Mathf.Sqrt(distSq) / radius;
-                Vector3 impulse = (delta.normalized + Vector3.up * 0.35f).normalized * (power * (0.4f + 0.6f * falloff));
-                body.AddForce(impulse, ForceMode.VelocityChange);
+                PhysicsUtil.SoftExplosionForce(power * body.mass, origin, radius, body);
             }
         }
 

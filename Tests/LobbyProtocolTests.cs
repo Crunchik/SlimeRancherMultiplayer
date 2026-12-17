@@ -324,17 +324,25 @@ internal static class LobbyProtocolTests
         Check(!WorldFrame.TryDecode(WorldFrame.Encode(launch), out restored), "zero launch direction rejected");
         var drop = new WorldFrame { Kind = WorldMessage.DropHeld, Session = 1, Actor = 55 };
         Check(WorldFrame.TryDecode(WorldFrame.Encode(drop), out restored) && restored.Kind == WorldMessage.DropHeld && restored.Actor == 55, "held drop round trip");
-        var burst = new WorldFrame { Kind = WorldMessage.AirBurst, Session = 1 };
-        Check(WorldFrame.TryDecode(WorldFrame.Encode(burst), out restored) && restored.Kind == WorldMessage.AirBurst, "air burst round trip");
+        var burst = new WorldFrame { Kind = WorldMessage.AirBurst, Session = 1, X = 0, Y = 0, Z = 1 };
+        Check(WorldFrame.TryDecode(WorldFrame.Encode(burst), out restored) && restored.Kind == WorldMessage.AirBurst && restored.Z == 1, "air burst round trip");
         var water = new WorldFrame { Kind = WorldMessage.TakeLiquid, Session = 1, Species = 48 };
         Check(WorldFrame.TryDecode(WorldFrame.Encode(water), out restored) && restored.Kind == WorldMessage.TakeLiquid && restored.Species == 48, "liquid pickup round trip");
+        var spray = new WorldFrame { Kind = WorldMessage.WaterSpray, Session = 1, Species = 48, X = 1, Y = 2, Z = 3, VX = 4, VY = 5, VZ = 6 };
+        Check(WorldFrame.TryDecode(WorldFrame.Encode(spray), out restored) && restored.Kind == WorldMessage.WaterSpray && restored.Species == 48 && restored.VZ == 6, "water spray round trip");
         var pod = new WorldSyncFrame { Session = 7, Action = WorldSyncAction.PodState, Location = "pod01", State = 1 };
         WorldSyncFrame synced;
         Check(WorldSyncFrame.TryDecode(pod.Encode(), false, out synced) && synced.Action == WorldSyncAction.PodState && synced.Location == "pod01" && synced.State == 1, "world sync host pod round trip");
         Check(!WorldSyncFrame.TryDecode(pod.Encode(), true, out synced), "client cannot spoof host world state");
+        var plotSlot = new WorldSyncFrame { Session = 7, Action = WorldSyncAction.PlotSlot, Location = "plot01", State = 0x12, Value = 16, Extra = 42 };
+        Check(WorldSyncFrame.TryDecode(plotSlot.Encode(), false, out synced) && synced.Action == WorldSyncAction.PlotSlot && synced.State == 0x12 && synced.Value == 16 && synced.Extra == 42, "plort collector slot sync round trip");
+        var dupe = new WorldSyncFrame { Session = 7, Action = WorldSyncAction.DupeSetting, State = 1 };
+        Check(WorldSyncFrame.TryDecode(dupe.Encode(), false, out synced) && synced.Action == WorldSyncAction.DupeSetting && synced.State == 1, "dupe setting round trip");
+        var takeSlot = new WorldSyncFrame { Session = 7, Action = WorldSyncAction.RequestPlotTake, Location = "plot01", State = 0x12 };
+        Check(WorldSyncFrame.TryDecode(takeSlot.Encode(), true, out synced) && synced.Action == WorldSyncAction.RequestPlotTake && synced.State == 0x12, "plort collector take request round trip");
         var plotReq = new WorldSyncFrame { Session = 7, Action = WorldSyncAction.RequestPlotBuy, Location = "plot01", State = 2, Extra = 250 };
         Check(WorldSyncFrame.TryDecode(plotReq.Encode(), true, out synced) && synced.Action == WorldSyncAction.RequestPlotBuy && synced.State == 2 && synced.Extra == 250, "world sync client plot buy round trip");
-        Console.WriteLine("PASS 49 world and actor protocol checks");
+        Console.WriteLine("PASS 53 world and actor protocol checks");
     }
 
     private static void CheckChatFrames()

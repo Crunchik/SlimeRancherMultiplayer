@@ -163,7 +163,6 @@ namespace SlimeRancherMultiplayer
             var before=Team(s,f.Session);
             var model=s.GameModel.GetPlayerModel();
             model.currency=f.Balance;
-            if(before.Keys!=f.Keys)model.SetKeys(f.Keys);
             if(before.Maps!=f.Maps)
             {
                 var maps=new List<ZoneDirector.Zone>();
@@ -195,6 +194,9 @@ namespace SlimeRancherMultiplayer
                 }
                 else model.availUpgrades.Remove(id);
             }
+            if(s.PlayerState.HasUpgrade(Upgrade.AIR_BURST))model.hasAirBurst=true;
+            // Enforce authoritative key count AFTER AddUpgrade so SPARE_KEY never adds a duplicate key.
+            if(model.keys!=f.Keys)model.SetKeys(f.Keys);
             if(f.Owned!=before.Owned || f.Available!=before.Available)RebuildStore();
         }
         private void ReceiveTeam(ulong sender,TeamFrame f)

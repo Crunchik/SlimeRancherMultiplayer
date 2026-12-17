@@ -34,6 +34,7 @@ namespace SlimeRancherMultiplayer
         private readonly Dictionary<Identifiable.Id, byte> counts = new Dictionary<Identifiable.Id, byte>();
         private uint revision, lastRelease;
         internal Identifiable.Id Changed;
+        internal Vector3 LastSpawnPos, LastSpawnVel;
         private static int Capacity
         {
             get
@@ -124,8 +125,11 @@ namespace SlimeRancherMultiplayer
             if (prefab == null || prefab.GetComponent<Rigidbody>() == null) return false;
             var actor = SRBehaviour.InstantiateActor(prefab,scene.RegionRegistry.GetCurrentRegionSetId(),point,Quaternion.identity);
             if (actor == null) return false;
-            counts[id] = (byte)(count - 1);
-            Changed = id;
+            if (!RanchSession.AllowDupe)
+            {
+                counts[id] = (byte)(count - 1);
+                Changed = id;
+            }
             if (shooter != 0 && (Identifiable.IsSlime(id) || Identifiable.IsFood(id) || Identifiable.IsPlort(id)))
             {
                 var vacuumable = actor.GetComponent<Vacuumable>();
@@ -148,7 +152,10 @@ namespace SlimeRancherMultiplayer
             var hostVac = scene.Player == null ? null : scene.Player.GetComponentInChildren<WeaponVacuum>();
             if (hostVac != null && hostVac.ejectSpeed > 1f) speed = hostVac.ejectSpeed;
             if (Identifiable.IsLiquid(id)) speed *= 0.85f;
-            actor.GetComponent<Rigidbody>().velocity = direction * speed;
+            Vector3 velocity = direction * speed;
+            actor.GetComponent<Rigidbody>().velocity = velocity;
+            LastSpawnPos = point;
+            LastSpawnVel = velocity;
             return true;
         }
         internal static bool Apply(Ammo ammo, WorldFrame frame)

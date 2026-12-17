@@ -1,6 +1,6 @@
 param(
     [string]$ModPath = (Join-Path $PSScriptRoot '../dist/SlimeRancherMultiplayer'),
-    [string]$OutputPath = (Join-Path $PSScriptRoot '../../SlimeRancherMultiplayer-0.9.23.exe')
+    [string]$OutputPath = (Join-Path $PSScriptRoot '../../SlimeRancherMultiplayer-0.9.24.exe')
 )
 
 $ErrorActionPreference = 'Stop'

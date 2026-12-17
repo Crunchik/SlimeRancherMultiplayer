@@ -13,6 +13,8 @@ namespace SlimeRancherMultiplayer
         private static readonly System.Reflection.FieldInfo SlotObject = AccessTools.Field(typeof(PuzzleSlotModel), "gameObj");
         private static readonly System.Reflection.FieldInfo OasisObject = AccessTools.Field(typeof(OasisModel), "gameObj");
         private static readonly System.Reflection.FieldInfo PlotModelField = AccessTools.Field(typeof(LandPlot), "model");
+        private static readonly System.Reflection.FieldInfo SiloCatcherStorageField = AccessTools.Field(typeof(SiloCatcher), "storageSilo");
+        private static readonly System.Reflection.FieldInfo SiloStorageModelField = AccessTools.Field(typeof(SiloStorage), "model");
         private static readonly System.Reflection.FieldInfo DoorUiDoor = AccessTools.Field(typeof(AccessDoorUI), "door");
         private static readonly System.Reflection.FieldInfo PlotUiActivator = AccessTools.Field(typeof(LandPlotUI), "activator");
         private static readonly System.Reflection.FieldInfo DoorPurchaseField = AccessTools.Field(typeof(AccessDoor), "doorPurchase");
@@ -23,11 +25,13 @@ namespace SlimeRancherMultiplayer
         private readonly Dictionary<string, byte> sentOases = new Dictionary<string, byte>();
         private readonly HashSet<int> sentPedia = new HashSet<int>();
         private readonly Dictionary<int, int> sentProgress = new Dictionary<int, int>();
+        private readonly Dictionary<string, ulong> sentPlotSlots = new Dictionary<string, ulong>();
 
         private readonly Dictionary<string, byte> pendingPods = new Dictionary<string, byte>();
         private readonly Dictionary<string, byte> pendingSwitches = new Dictionary<string, byte>();
         private readonly Dictionary<string, byte> pendingSlots = new Dictionary<string, byte>();
         private readonly Dictionary<string, byte> pendingOases = new Dictionary<string, byte>();
+        private readonly Dictionary<string, WorldSyncFrame> pendingPlotSlots = new Dictionary<string, WorldSyncFrame>();
         private readonly List<string> applied = new List<string>();
 
         internal void Reset()
@@ -38,10 +42,12 @@ namespace SlimeRancherMultiplayer
             sentOases.Clear();
             sentPedia.Clear();
             sentProgress.Clear();
+            sentPlotSlots.Clear();
             pendingPods.Clear();
             pendingSwitches.Clear();
             pendingSlots.Clear();
             pendingOases.Clear();
+            pendingPlotSlots.Clear();
             applied.Clear();
         }
 
@@ -121,6 +127,40 @@ namespace SlimeRancherMultiplayer
                     if (pkt != null) transport.SendWorldSync(pkt);
                 }
             }
+            // Sync Plort Collectors, Silos, and Auto-Feeders (LandPlotModel.siloAmmo).
+            foreach (var plot in scene.GameModel.AllLandPlots())
+            {
+                if (plot.Value == null || plot.Value.siloAmmo == null) continue;
+                foreach (var storage in plot.Value.siloAmmo)
+                {
+                    int st = (int)storage.Key;
+                    if (st < 0 || st > 15 || storage.Value == null || storage.Value.slots == null) continue;
+                    var slots = storage.Value.slots;
+                    int max = Mathf.Min(slots.Length, 16);
+                    for (int i = 0; i < max; i++)
+                    {
+                        var slot = slots[i];
+                        int id = slot == null ? 0 : (int)slot.id;
+                        int count = slot == null ? 0 : Mathf.Clamp(slot.count, 0, 1000);
+                        byte packed = (byte)((st << 4) | (i & 15));
+                        string cacheKey = plot.Key + ":" + packed;
+                        ulong stamp = ((ulong)(uint)id << 32) | (uint)count;
+                        ulong prev;
+                        if (!refresh && sentPlotSlots.TryGetValue(cacheKey, out prev) && prev == stamp) continue;
+                        sentPlotSlots[cacheKey] = stamp;
+                        byte[] pkt = new WorldSyncFrame
+                        {
+                            Session = session,
+                            Action = WorldSyncAction.PlotSlot,
+                            Location = plot.Key,
+                            State = packed,
+                            Value = id,
+                            Extra = count
+                        }.Encode();
+                        if (pkt != null) transport.SendWorldSync(pkt);
+                    }
+                }
+            }
         }
 
         internal void SendAllTo(SceneContext scene, SteamPeerConnections transport, ulong steamId, ulong session)
@@ -169,6 +209,35 @@ namespace SlimeRancherMultiplayer
                     if (pkt != null) transport.SendWorldSyncTo(steamId, pkt);
                 }
             }
+            byte[] dupePkt = new WorldSyncFrame { Session = session, Action = WorldSyncAction.DupeSetting, State = (byte)(RanchSession.AllowDupe ? 1 : 0) }.Encode();
+            if (dupePkt != null) transport.SendWorldSyncTo(steamId, dupePkt);
+            foreach (var plot in scene.GameModel.AllLandPlots())
+            {
+                if (plot.Value == null || plot.Value.siloAmmo == null) continue;
+                foreach (var storage in plot.Value.siloAmmo)
+                {
+                    int st = (int)storage.Key;
+                    if (st < 0 || st > 15 || storage.Value == null || storage.Value.slots == null) continue;
+                    var slots = storage.Value.slots;
+                    int max = Mathf.Min(slots.Length, 16);
+                    for (int i = 0; i < max; i++)
+                    {
+                        var slot = slots[i];
+                        if (slot == null || slot.count <= 0) continue;
+                        byte packed = (byte)((st << 4) | (i & 15));
+                        byte[] pkt = new WorldSyncFrame
+                        {
+                            Session = session,
+                            Action = WorldSyncAction.PlotSlot,
+                            Location = plot.Key,
+                            State = packed,
+                            Value = (int)slot.id,
+                            Extra = Mathf.Clamp(slot.count, 0, 1000)
+                        }.Encode();
+                        if (pkt != null) transport.SendWorldSyncTo(steamId, pkt);
+                    }
+                }
+            }
         }
 
         internal void ReceiveHostState(SceneContext scene, WorldSyncFrame frame)
@@ -207,6 +276,16 @@ namespace SlimeRancherMultiplayer
                             scene.ProgressDirector.SetProgress(kind, frame.Extra);
                     }
                     break;
+                case WorldSyncAction.PlotSlot:
+                {
+                    string key = frame.Location + ":" + frame.State;
+                    if (!ApplyPlotSlot(scene, frame)) pendingPlotSlots[key] = frame;
+                    else pendingPlotSlots.Remove(key);
+                    break;
+                }
+                case WorldSyncAction.DupeSetting:
+                    RanchSession.ApplyRemoteDupeSetting(frame.State == 1);
+                    break;
             }
         }
 
@@ -217,6 +296,29 @@ namespace SlimeRancherMultiplayer
             FlushMap(pendingSwitches, (k, v) => ApplySwitch(scene, k, v));
             FlushMap(pendingSlots, (k, v) => ApplySlot(scene, k, v));
             FlushMap(pendingOases, (k, v) => ApplyOasis(scene, k, v));
+            if (pendingPlotSlots.Count > 0)
+            {
+                applied.Clear();
+                foreach (var entry in pendingPlotSlots)
+                    if (ApplyPlotSlot(scene, entry.Value)) applied.Add(entry.Key);
+                foreach (string key in applied) pendingPlotSlots.Remove(key);
+            }
+        }
+
+        private static bool ApplyPlotSlot(SceneContext scene, WorldSyncFrame frame)
+        {
+            LandPlotModel plot = scene.GameModel.GetLandPlotModel(frame.Location);
+            if (!RanchPlots.IsLoaded(plot) || plot.siloAmmo == null) return false;
+            var storageType = (SiloStorage.StorageType)(frame.State >> 4);
+            int slotIdx = frame.State & 15;
+            AmmoModel ammo;
+            if (!plot.siloAmmo.TryGetValue(storageType, out ammo) || ammo == null || ammo.slots == null || slotIdx >= ammo.slots.Length)
+                return false;
+            if (frame.Extra <= 0 || frame.Value <= 0)
+                ammo.slots[slotIdx] = null;
+            else
+                ammo.slots[slotIdx] = new Ammo.Slot((Identifiable.Id)frame.Value, frame.Extra);
+            return true;
         }
 
         private void FlushMap(Dictionary<string, byte> map, Func<string, byte, bool> apply)
@@ -319,7 +421,7 @@ namespace SlimeRancherMultiplayer
                     else
                     {
                         if (scene.PlayerState.GetKeys() <= 0) return false;
-                        scene.PlayerState.SpendKey();
+                        if (!RanchSession.AllowDupe) scene.PlayerState.SpendKey();
                     }
                     door.CurrState = AccessDoor.State.OPEN;
                     return true;
@@ -386,6 +488,57 @@ namespace SlimeRancherMultiplayer
                     plot.NotifyParticipants();
                     return true;
                 }
+            }
+            return false;
+        }
+
+        internal bool HandleGuestPlotTake(SceneContext scene, WorldSyncFrame frame, GuestBag bag)
+        {
+            if (scene == null || scene.GameModel == null || bag == null) return false;
+            LandPlotModel plot = scene.GameModel.GetLandPlotModel(frame.Location);
+            if (!RanchPlots.IsLoaded(plot) || plot.siloAmmo == null) return false;
+            var storageType = (SiloStorage.StorageType)(frame.State >> 4);
+            int slotIdx = frame.State & 15;
+            AmmoModel ammo;
+            if (!plot.siloAmmo.TryGetValue(storageType, out ammo) || ammo == null || ammo.slots == null || slotIdx >= ammo.slots.Length)
+                return false;
+            var slot = ammo.slots[slotIdx];
+            if (slot == null || slot.count <= 0 || slot.id == Identifiable.Id.NONE) return false;
+            if (!bag.CanTake(slot.id)) return false;
+            if (!bag.Claim(2, slot.id)) return false;
+            if (!RanchSession.AllowDupe)
+            {
+                slot.count--;
+                if (slot.count <= 0) ammo.slots[slotIdx] = null;
+            }
+            return true;
+        }
+
+        internal static bool TryDescribeCatcher(SceneContext scene, SiloCatcher catcher, out string plotKey, out byte packedSlot, out Identifiable.Id itemId)
+        {
+            plotKey = null;
+            packedSlot = 0;
+            itemId = Identifiable.Id.NONE;
+            if (scene == null || scene.GameModel == null || catcher == null || SiloCatcherStorageField == null || SiloStorageModelField == null)
+                return false;
+            var storage = SiloCatcherStorageField.GetValue(catcher) as SiloStorage;
+            if (storage == null) return false;
+            var model = SiloStorageModelField.GetValue(storage) as LandPlotModel;
+            if (model == null || model.siloAmmo == null) return false;
+            int st = (int)storage.type;
+            if (st < 0 || st > 15 || catcher.slotIdx < 0 || catcher.slotIdx >= 16) return false;
+            AmmoModel ammo;
+            if (!model.siloAmmo.TryGetValue(storage.type, out ammo) || ammo == null || ammo.slots == null || catcher.slotIdx >= ammo.slots.Length)
+                return false;
+            var slot = ammo.slots[catcher.slotIdx];
+            if (slot == null || slot.count <= 0 || slot.id == Identifiable.Id.NONE) return false;
+            foreach (var entry in scene.GameModel.AllLandPlots())
+            {
+                if (entry.Value != model) continue;
+                plotKey = entry.Key;
+                packedSlot = (byte)((st << 4) | (catcher.slotIdx & 15));
+                itemId = slot.id;
+                return true;
             }
             return false;
         }

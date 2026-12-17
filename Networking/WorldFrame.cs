@@ -3,7 +3,7 @@ using System.IO;
 
 namespace SlimeRancherMultiplayer
 {
-    internal enum WorldMessage : byte { Offer = 2, Stop = 3, Pose = 4, Clock = 6, Pull = 7, Ready = 9, Baseline = 10, Inventory = 11, Release = 12, Currency = 14, Refresh = 15, TutorialShot = 18, TutorialCorral = 19, LaunchHeld = 20, DropHeld = 21, AirBurst = 22, TakeLiquid = 23 }
+    internal enum WorldMessage : byte { Offer = 2, Stop = 3, Pose = 4, Clock = 6, Pull = 7, Ready = 9, Baseline = 10, Inventory = 11, Release = 12, Currency = 14, Refresh = 15, TutorialShot = 18, TutorialCorral = 19, LaunchHeld = 20, DropHeld = 21, AirBurst = 22, TakeLiquid = 23, WaterSpray = 24 }
 
     internal static class PoseFlags
     {
@@ -72,6 +72,22 @@ namespace SlimeRancherMultiplayer
                     writer.Write(frame.Y);
                     writer.Write(frame.Z);
                 }
+                if (frame.Kind == WorldMessage.AirBurst)
+                {
+                    writer.Write(frame.X);
+                    writer.Write(frame.Y);
+                    writer.Write(frame.Z);
+                }
+                if (frame.Kind == WorldMessage.WaterSpray)
+                {
+                    writer.Write(frame.Species);
+                    writer.Write(frame.X);
+                    writer.Write(frame.Y);
+                    writer.Write(frame.Z);
+                    writer.Write(frame.VX);
+                    writer.Write(frame.VY);
+                    writer.Write(frame.VZ);
+                }
                 if (frame.Kind == WorldMessage.Currency)
                 {
                     writer.Write(frame.Currency);
@@ -106,10 +122,13 @@ namespace SlimeRancherMultiplayer
                 && kind != WorldMessage.Currency && kind != WorldMessage.Refresh
                 && kind != WorldMessage.TutorialShot && kind != WorldMessage.TutorialCorral
                 && kind != WorldMessage.LaunchHeld && kind != WorldMessage.DropHeld
-                && kind != WorldMessage.AirBurst && kind != WorldMessage.TakeLiquid) return false;
+                && kind != WorldMessage.AirBurst && kind != WorldMessage.TakeLiquid
+                && kind != WorldMessage.WaterSpray) return false;
             int expected = kind == WorldMessage.Inventory ? 24
                 : kind == WorldMessage.Release ? 27
                 : kind == WorldMessage.LaunchHeld ? 29
+                : kind == WorldMessage.AirBurst ? 21
+                : kind == WorldMessage.WaterSpray ? 35
                 : kind == WorldMessage.Pose ? 57
                 : kind == WorldMessage.Currency ? 13
                 : (kind == WorldMessage.TutorialShot || kind == WorldMessage.TakeLiquid) ? 11
@@ -146,6 +165,25 @@ namespace SlimeRancherMultiplayer
                     frame.Z = reader.ReadSingle();
                     float len = frame.X * frame.X + frame.Y * frame.Y + frame.Z * frame.Z;
                     return frame.Actor >= 2 && len > 0.98f && len < 1.02f;
+                }
+                if (kind == WorldMessage.AirBurst)
+                {
+                    frame.X = reader.ReadSingle();
+                    frame.Y = reader.ReadSingle();
+                    frame.Z = reader.ReadSingle();
+                    return WithinBounds(frame.X, 20000) && WithinBounds(frame.Y, 20000) && WithinBounds(frame.Z, 20000);
+                }
+                if (kind == WorldMessage.WaterSpray)
+                {
+                    frame.Species = reader.ReadInt16();
+                    frame.X = reader.ReadSingle();
+                    frame.Y = reader.ReadSingle();
+                    frame.Z = reader.ReadSingle();
+                    frame.VX = reader.ReadSingle();
+                    frame.VY = reader.ReadSingle();
+                    frame.VZ = reader.ReadSingle();
+                    return frame.Species > 0 && WithinBounds(frame.X, 20000) && WithinBounds(frame.Y, 20000) && WithinBounds(frame.Z, 20000)
+                        && WithinBounds(frame.VX, 1000) && WithinBounds(frame.VY, 1000) && WithinBounds(frame.VZ, 1000);
                 }
                 if (kind == WorldMessage.Currency)
                 {

@@ -18,9 +18,28 @@ namespace SlimeRancherMultiplayer
         private readonly RanchLink link = new RanchLink();
         private static readonly System.Reflection.FieldInfo VacAnimatorField = AccessTools.Field(typeof(WeaponVacuum), "vacAnimator");
         private static readonly System.Reflection.FieldInfo AnimHoldingIdField = AccessTools.Field(typeof(WeaponVacuum), "animHoldingId");
-        private float nextLiquid, nextBurst, lastHeldAt;
+        private float nextLiquid, nextSiloTake, nextBurst, lastHeldAt;
         private long lastHeldId;
         private bool wasGuestHolding;
+        internal static bool AllowDupe { get; private set; }
+
+        internal static void SetAllowDupe(bool enabled)
+        {
+            AllowDupe = enabled;
+            PlayerPrefs.SetInt("SRMP.allowDupe", enabled ? 1 : 0);
+        }
+
+        internal static void ApplyRemoteDupeSetting(bool enabled)
+        {
+            AllowDupe = enabled;
+        }
+
+        internal void BroadcastDupeSetting()
+        {
+            if (!IsRunning || !transport.IsListening) return;
+            byte[] pkt = new WorldSyncFrame { Session = session, Action = WorldSyncAction.DupeSetting, State = (byte)(AllowDupe ? 1 : 0) }.Encode();
+            if (pkt != null) transport.SendWorldSync(pkt);
+        }
         private readonly long[] pullTargets = new long[EntityMirrors.PullLimit];
         private readonly Dictionary<ulong, PullWindow> pullAllowedAt = new Dictionary<ulong, PullWindow>();
 
@@ -233,9 +252,10 @@ namespace SlimeRancherMultiplayer
             plots.Reset();
             doors.Reset();
             worldSync.Reset();
-            nextLiquid = nextBurst = lastHeldAt = 0;
+            nextLiquid = nextSiloTake = nextBurst = lastHeldAt = 0;
             lastHeldId = 0;
             wasGuestHolding = false;
+            if (transport.IsListening) AllowDupe = PlayerPrefs.GetInt("SRMP.allowDupe", 0) != 0;
             burstGordos.Clear();
             meals.Clear();
             sentGordos.Clear();
@@ -664,13 +684,30 @@ namespace SlimeRancherMultiplayer
                 }
                 return;
             }
+            if (frame.Kind == WorldMessage.WaterSpray)
+            {
+                if (!host)
+                    GuestWaterEffect.Spawn(new Vector3(frame.X, frame.Y, frame.Z), new Vector3(frame.VX, frame.VY, frame.VZ), (Identifiable.Id)frame.Species);
+                return;
+            }
+            if (frame.Kind == WorldMessage.AirBurst && !host)
+            {
+                var guestVac = scene.Player == null ? null : scene.Player.GetComponentInChildren<WeaponVacuum>();
+                Vector3 origin = new Vector3(frame.X, frame.Y, frame.Z);
+                if (guestVac != null)
+                {
+                    if (guestVac.airBurstFX != null) SRBehaviour.SpawnAndPlayFX(guestVac.airBurstFX, origin, Quaternion.identity);
+                    if (guestVac.vacBurstCue != null) SECTR_AudioSystem.Play(guestVac.vacBurstCue, origin, false);
+                }
+                return;
+            }
             if (frame.Kind == WorldMessage.LaunchHeld || frame.Kind == WorldMessage.DropHeld ||
                 frame.Kind == WorldMessage.AirBurst || frame.Kind == WorldMessage.TakeLiquid)
             {
                 if (!host) return;
                 RemoteAvatar requester;
                 float receivedAt = Time.realtimeSinceStartup;
-                if (!avatars.TryGetValue(sender, out requester) || !requester.Here || receivedAt - requester.LastReceived > 0.8f) return;
+                if (!avatars.TryGetValue(sender, out requester) || !requester.Here || receivedAt - requester.LastReceived > 1.5f) return;
                 if (frame.Kind == WorldMessage.LaunchHeld)
                 {
                     if (entities.LaunchHeld(scene, frame.Actor, requester, new Vector3(frame.X, frame.Y, frame.Z)))
@@ -683,8 +720,8 @@ namespace SlimeRancherMultiplayer
                 }
                 else if (frame.Kind == WorldMessage.AirBurst)
                 {
-                    entities.ApplyAirBurst(scene, requester);
-                    nextEntities = Mathf.Min(nextEntities, receivedAt + 0.01f);
+                    entities.ApplyAirBurst(scene, requester, new Vector3(frame.X, frame.Y, frame.Z));
+                    nextEntities = receivedAt;
                 }
                 else if (frame.Kind == WorldMessage.TakeLiquid)
                 {
@@ -729,10 +766,24 @@ namespace SlimeRancherMultiplayer
                 {
                     nextEntities = Mathf.Min(nextEntities, receivedAt + 0.01f);
                     if (frame.Kind == WorldMessage.Release)
+                    {
+                        if (Identifiable.IsLiquid((Identifiable.Id)frame.Species))
+                        {
+                            transport.SendWorld(new WorldFrame
+                            {
+                                Kind = WorldMessage.WaterSpray,
+                                Session = session,
+                                Player = sender,
+                                Species = frame.Species,
+                                X = bag.LastSpawnPos.x, Y = bag.LastSpawnPos.y, Z = bag.LastSpawnPos.z,
+                                VX = bag.LastSpawnVel.x, VY = bag.LastSpawnVel.y, VZ = bag.LastSpawnVel.z
+                            });
+                        }
                         transport.SendWorldTo(sender, new WorldFrame
                         {
                             Kind = WorldMessage.TutorialShot, Session = session, Species = frame.Species
                         });
+                    }
                 }
                 return;
             }
@@ -780,7 +831,7 @@ namespace SlimeRancherMultiplayer
         {
             var scene = SceneContext.Instance;
             if (session != snapshot.Session || awaitingScene || Levels.isMainMenu() || scene == null) return;
-            plots.Receive(scene, snapshot);
+            if (plots.Receive(scene, snapshot)) worldSync.FlushPending(scene);
         }
 
         private void ReceiveDoor(DoorFrame snapshot)
@@ -869,7 +920,19 @@ namespace SlimeRancherMultiplayer
             if (session != frame.Session || awaitingScene || Levels.isMainMenu() || scene == null) return;
             if (transport.IsListening)
             {
-                if (!bags.ContainsKey(sender)) return;
+                GuestBag bag;
+                if (!bags.TryGetValue(sender, out bag)) return;
+                if (frame.Action == WorldSyncAction.RequestPlotTake)
+                {
+                    bag.Changed = Identifiable.Id.NONE;
+                    if (worldSync.HandleGuestPlotTake(scene, frame, bag))
+                    {
+                        if (bag.Changed != Identifiable.Id.NONE)
+                            if (!transport.SendWorldTo(sender, bag.State(session, bag.Changed))) unsentBags.Add(sender);
+                        nextWorldState = 0f;
+                    }
+                    return;
+                }
                 if (worldSync.HandleGuestRequest(scene, frame))
                 {
                     nextPlots = 0f;
@@ -915,34 +978,76 @@ namespace SlimeRancherMultiplayer
             if (__instance != null && __instance.siloActivator != null) __instance.siloActivator.enabled = false;
             var guest = guestSession;
             var scene = SceneContext.Instance;
-            if (guest != null && __0 != null && !MenuOpen && guest.link.IsSynchronized && scene != null &&
-                scene.PlayerState != null && scene.PlayerState.HasUpgrade(PlayerState.Upgrade.LIQUID_SLOT))
+            if (guest != null && __0 != null && !MenuOpen && guest.link.IsSynchronized && scene != null && scene.PlayerState != null)
             {
                 float now = Time.realtimeSinceStartup;
-                if (now >= guest.nextLiquid)
+                bool hasLiquidSlot = scene.PlayerState.HasUpgrade(PlayerState.Upgrade.LIQUID_SLOT);
+                foreach (var obj in __0)
                 {
-                    foreach (var obj in __0)
+                    if (obj == null) continue;
+                    if (hasLiquidSlot && now >= guest.nextLiquid)
                     {
-                        if (obj == null) continue;
                         var source = obj.GetComponentInParent<LiquidSource>();
-                        if (source == null || !source.Available() || !Identifiable.IsLiquid(source.liquidId)) continue;
-                        bool canTake = scene.PlayerState.Ammo.CouldAddToSlot(source.liquidId)
-                            || (source.liquidId == Identifiable.Id.MAGIC_WATER_LIQUID && scene.PlayerState.Ammo.GetCount(Identifiable.Id.WATER_LIQUID) > 0);
-                        if (!canTake) continue;
-                        guest.nextLiquid = now + 0.12f;
-                        guest.transport.SendWorld(new WorldFrame
+                        if (source != null && source.Available() && Identifiable.IsLiquid(source.liquidId))
                         {
-                            Kind = WorldMessage.TakeLiquid,
-                            Session = guest.session,
-                            Species = (short)source.liquidId
-                        });
-                        if (__instance != null && __instance.captureFX != null && __instance.vacOrigin != null)
-                            SRBehaviour.SpawnAndPlayFX(__instance.captureFX, __instance.vacOrigin, Vector3.zero, Quaternion.identity);
-                        break;
+                            bool canTake = scene.PlayerState.Ammo.CouldAddToSlot(source.liquidId)
+                                || (source.liquidId == Identifiable.Id.MAGIC_WATER_LIQUID && scene.PlayerState.Ammo.GetCount(Identifiable.Id.WATER_LIQUID) > 0);
+                            if (canTake)
+                            {
+                                guest.nextLiquid = now + 0.12f;
+                                guest.transport.SendWorld(new WorldFrame
+                                {
+                                    Kind = WorldMessage.TakeLiquid,
+                                    Session = guest.session,
+                                    Species = (short)source.liquidId
+                                });
+                                if (__instance != null && __instance.captureFX != null && __instance.vacOrigin != null)
+                                    SRBehaviour.SpawnAndPlayFX(__instance.captureFX, __instance.vacOrigin, Vector3.zero, Quaternion.identity);
+                                break;
+                            }
+                        }
+                    }
+                    if (now >= guest.nextSiloTake)
+                    {
+                        var catcher = obj.GetComponentInParent<SiloCatcher>();
+                        if (catcher != null && guest.TryTakeFromCatcher(scene, catcher, __instance, now))
+                            break;
+                    }
+                }
+                if (now >= guest.nextSiloTake && Camera.main != null)
+                {
+                    var cam = Camera.main.transform;
+                    foreach (var hit in Physics.RaycastAll(cam.position, cam.forward, 5.5f, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Collide))
+                    {
+                        var catcher = hit.transform.GetComponentInParent<SiloCatcher>();
+                        if (catcher != null && guest.TryTakeFromCatcher(scene, catcher, __instance, now))
+                            break;
                     }
                 }
             }
             return false;
+        }
+
+        private bool TryTakeFromCatcher(SceneContext scene, SiloCatcher catcher, WeaponVacuum vac, float now)
+        {
+            string plotKey;
+            byte packedSlot;
+            Identifiable.Id itemId;
+            if (!RanchWorldSync.TryDescribeCatcher(scene, catcher, out plotKey, out packedSlot, out itemId)
+                || !scene.PlayerState.Ammo.CouldAddToSlot(itemId))
+                return false;
+            nextSiloTake = now + 0.11f;
+            byte[] pkt = new WorldSyncFrame
+            {
+                Session = session,
+                Action = WorldSyncAction.RequestPlotTake,
+                Location = plotKey,
+                State = packedSlot
+            }.Encode();
+            if (pkt != null) transport.SendWorldSync(pkt);
+            if (vac != null && vac.captureFX != null && vac.vacOrigin != null)
+                SRBehaviour.SpawnAndPlayFX(vac.captureFX, vac.vacOrigin, Vector3.zero, Quaternion.identity);
+            return true;
         }
 
         internal static bool AllowLocalExpel(WeaponVacuum __instance)
@@ -955,14 +1060,21 @@ namespace SlimeRancherMultiplayer
             {
                 if (guest == null || Time.realtimeSinceStartup < guest.largoUntil || MenuOpen || !guest.link.IsSynchronized || Camera.main == null) return false;
                 Vector3 aim = Camera.main.transform.forward;
+                var selectedId = SceneContext.Instance.PlayerState.Ammo.GetSelectedId();
                 guest.transport.SendWorld(new WorldFrame
                 {
                     Kind = WorldMessage.Release,
                     Session = guest.session,
                     Sequence = ++guest.releaseSequence,
-                    Species = (short)SceneContext.Instance.PlayerState.Ammo.GetSelectedId(),
+                    Species = (short)selectedId,
                     X = aim.x, Y = aim.y, Z = aim.z
                 });
+                if (Identifiable.IsLiquid(selectedId))
+                {
+                    Vector3 origin = __instance.vacOrigin != null ? __instance.vacOrigin.transform.position : Camera.main.transform.position + aim * 0.6f;
+                    float speed = (__instance.ejectSpeed > 1f ? __instance.ejectSpeed : 18f) * 0.85f;
+                    GuestWaterEffect.Spawn(origin, aim.normalized * speed, selectedId);
+                }
                 if (__instance.vacShootCue != null)
                     SECTR_AudioSystem.Play(__instance.vacShootCue, __instance.transform.position, false);
                 if (__instance.shootFX != null && __instance.vacOrigin != null)
@@ -973,14 +1085,79 @@ namespace SlimeRancherMultiplayer
             return false;
         }
 
-        internal static void OnGuestAirBurst()
+        internal static void OnAirBurstPrefix(WeaponVacuum __instance)
         {
-            if (!GuestVacuumActive) return;
-            var guest = guestSession;
+            var scene = SceneContext.Instance;
+            if (scene == null || scene.PlayerState == null || __instance == null) return;
+            if (scene.PlayerState.GetCurrEnergy() < __instance.staminaPerBurst) return;
             float now = Time.realtimeSinceStartup;
-            if (guest == null || MenuOpen || !guest.link.IsSynchronized || now < guest.nextBurst) return;
-            guest.nextBurst = now + 0.35f;
-            guest.transport.SendWorld(new WorldFrame { Kind = WorldMessage.AirBurst, Session = guest.session });
+            if (GuestVacuumActive)
+            {
+                var guest = guestSession;
+                if (guest == null || MenuOpen || !guest.link.IsSynchronized || now < guest.nextBurst) return;
+                guest.nextBurst = now + 0.30f;
+                Vector3 aim = Camera.main != null ? Camera.main.transform.forward.normalized : scene.Player.transform.forward;
+                guest.transport.SendWorld(new WorldFrame
+                {
+                    Kind = WorldMessage.AirBurst,
+                    Session = guest.session,
+                    X = aim.x, Y = aim.y, Z = aim.z
+                });
+                return;
+            }
+            var host = active;
+            if (host != null && host.IsRunning && host.transport.IsListening && host.transport.HasConnectedPeers && now >= host.nextBurst)
+            {
+                host.nextBurst = now + 0.30f;
+                Vector3 pos = __instance.vacOrigin != null ? __instance.vacOrigin.transform.position : scene.Player.transform.position + Vector3.up * 1.45f;
+                host.transport.SendWorld(new WorldFrame
+                {
+                    Kind = WorldMessage.AirBurst,
+                    Session = host.session,
+                    X = pos.x, Y = pos.y, Z = pos.z
+                });
+            }
+        }
+
+        internal static void OnHostExpelActor(GameObject __0)
+        {
+            var host = active;
+            if (host == null || !host.IsRunning || !host.transport.IsListening || !host.transport.HasConnectedPeers || __0 == null) return;
+            var ident = __0.GetComponent<Identifiable>();
+            if (ident == null || !Identifiable.IsLiquid(ident.id)) return;
+            var body = __0.GetComponent<Rigidbody>();
+            Vector3 pos = __0.transform.position;
+            Vector3 vel = body != null ? body.velocity : Vector3.zero;
+            host.transport.SendWorld(new WorldFrame
+            {
+                Kind = WorldMessage.WaterSpray,
+                Session = host.session,
+                Species = (short)ident.id,
+                X = pos.x, Y = pos.y, Z = pos.z,
+                VX = vel.x, VY = vel.y, VZ = vel.z
+            });
+        }
+
+        internal static void KeepGuestHoldingAnim(WeaponVacuum __instance)
+        {
+            if (!GuestVacuumActive || guestSession == null || __instance == null || guestSession.entities.ActiveHeldLarge == 0) return;
+            if (VacAnimatorField != null && AnimHoldingIdField != null)
+            {
+                var anim = VacAnimatorField.GetValue(__instance) as Animator;
+                if (anim != null) anim.SetBool((int)AnimHoldingIdField.GetValue(__instance), true);
+            }
+        }
+
+        internal static bool AllowKeyTrigger()
+        {
+            return !GuestVacuumActive || AllowDupe;
+        }
+
+        internal static bool AllowSpendKey(ref bool __result)
+        {
+            if (!AllowDupe || active == null || !active.IsRunning) return true;
+            __result = true;
+            return false;
         }
 
         internal static bool GuestDoorUnlock(AccessDoorUI __instance)

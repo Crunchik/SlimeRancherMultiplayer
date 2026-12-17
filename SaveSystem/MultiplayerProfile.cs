@@ -38,7 +38,15 @@ namespace SlimeRancherMultiplayer
             harmony.Patch(AccessTools.Method(typeof(WeaponVacuum), "Expel", vacArgs),
                 prefix: new HarmonyMethod(AccessTools.Method(typeof(RanchSession), "AllowLocalExpel")));
             harmony.Patch(AccessTools.Method(typeof(WeaponVacuum), "AirBurst"),
-                postfix: new HarmonyMethod(AccessTools.Method(typeof(RanchSession), "OnGuestAirBurst")));
+                prefix: new HarmonyMethod(AccessTools.Method(typeof(RanchSession), "OnAirBurstPrefix")));
+            harmony.Patch(AccessTools.Method(typeof(WeaponVacuum), "UpdateVacAnimators"),
+                postfix: new HarmonyMethod(AccessTools.Method(typeof(RanchSession), "KeepGuestHoldingAnim")));
+            harmony.Patch(AccessTools.Method(typeof(WeaponVacuum), "Expel", new[] { typeof(GameObject), typeof(bool) }),
+                postfix: new HarmonyMethod(AccessTools.Method(typeof(RanchSession), "OnHostExpelActor")));
+            harmony.Patch(AccessTools.Method(typeof(SlimeKey), "OnTriggerEnter"),
+                prefix: new HarmonyMethod(AccessTools.Method(typeof(RanchSession), "AllowKeyTrigger")));
+            harmony.Patch(AccessTools.Method(typeof(PlayerState), "SpendKey"),
+                prefix: new HarmonyMethod(AccessTools.Method(typeof(RanchSession), "AllowSpendKey")));
             harmony.Patch(AccessTools.Method(typeof(AccessDoorUI), "UnlockDoor"),
                 prefix: new HarmonyMethod(AccessTools.Method(typeof(RanchSession), "GuestDoorUnlock")));
             harmony.Patch(AccessTools.Method(typeof(TreasurePod), "Activate"),

@@ -12,12 +12,15 @@ namespace SlimeRancherMultiplayer
         OasisState = 4,
         PediaUnlock = 5,
         ProgressSet = 6,
+        PlotSlot = 7,
+        DupeSetting = 8,
         RequestDoorUnlock = 10,
         RequestPodOpen = 11,
         RequestSwitchToggle = 12,
         RequestPlotBuy = 13,
         RequestPlotUpgrade = 14,
-        RequestPlotClear = 15
+        RequestPlotClear = 15,
+        RequestPlotTake = 16
     }
 
     internal struct WorldSyncFrame
@@ -34,12 +37,12 @@ namespace SlimeRancherMultiplayer
 
         internal static bool IsClientRequest(WorldSyncAction action)
         {
-            return action >= WorldSyncAction.RequestDoorUnlock && action <= WorldSyncAction.RequestPlotClear;
+            return action >= WorldSyncAction.RequestDoorUnlock && action <= WorldSyncAction.RequestPlotTake;
         }
 
         internal static bool IsHostState(WorldSyncAction action)
         {
-            return action >= WorldSyncAction.PodState && action <= WorldSyncAction.ProgressSet;
+            return action >= WorldSyncAction.PodState && action <= WorldSyncAction.DupeSetting;
         }
 
         internal byte[] Encode()
@@ -84,10 +87,14 @@ namespace SlimeRancherMultiplayer
                 for (int i = 0; i < text.Length; i++)
                     if (text[i] < 32 || text[i] == 127) return false;
                 frame.Location = len > 0 ? Encoding.UTF8.GetString(text) : "";
-                if (frame.Action != WorldSyncAction.PediaUnlock && frame.Action != WorldSyncAction.ProgressSet && frame.Location.Length == 0)
+                if (frame.Action != WorldSyncAction.PediaUnlock && frame.Action != WorldSyncAction.ProgressSet &&
+                    frame.Action != WorldSyncAction.DupeSetting && frame.Location.Length == 0)
                     return false;
                 if ((frame.Action == WorldSyncAction.PodState || frame.Action == WorldSyncAction.SwitchState ||
-                     frame.Action == WorldSyncAction.PuzzleSlot || frame.Action == WorldSyncAction.OasisState) && frame.State > 1)
+                     frame.Action == WorldSyncAction.PuzzleSlot || frame.Action == WorldSyncAction.OasisState ||
+                     frame.Action == WorldSyncAction.DupeSetting) && frame.State > 1)
+                    return false;
+                if (frame.Action == WorldSyncAction.PlotSlot && (frame.Extra < 0 || frame.Extra > 1000))
                     return false;
                 if (frame.Action == WorldSyncAction.RequestPlotBuy && (frame.State < 1 || frame.State > 7 || frame.Extra < 0 || frame.Extra > 1000000))
                     return false;
