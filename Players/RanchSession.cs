@@ -1213,6 +1213,18 @@ namespace SlimeRancherMultiplayer
             if (guest == null || !guest.link.IsSynchronized || door == null || string.IsNullOrEmpty(door.id)) return false;
             byte[] pkt = new WorldSyncFrame { Session = guest.session, Action = WorldSyncAction.RequestDoorUnlock, Location = door.id }.Encode();
             if (pkt != null) guest.transport.SendWorldSync(pkt);
+            if (__instance != null) __instance.Close();
+            return false;
+        }
+
+        internal static bool GuestGateActivate(SlimeGateActivator __instance)
+        {
+            if (!GuestVacuumActive) return true;
+            var guest = guestSession;
+            var door = RanchWorldSync.GetGateDoor(__instance);
+            if (guest == null || !guest.link.IsSynchronized || door == null || string.IsNullOrEmpty(door.id)) return false;
+            byte[] pkt = new WorldSyncFrame { Session = guest.session, Action = WorldSyncAction.RequestDoorUnlock, Location = door.id }.Encode();
+            if (pkt != null) guest.transport.SendWorldSync(pkt);
             return false;
         }
 
@@ -1255,6 +1267,7 @@ namespace SlimeRancherMultiplayer
                 Extra = plot.cost
             }.Encode();
             if (pkt != null) guest.transport.SendWorldSync(pkt);
+            if (__instance != null) __instance.Close();
             return false;
         }
 
@@ -1275,6 +1288,7 @@ namespace SlimeRancherMultiplayer
                 Extra = cost
             }.Encode();
             if (pkt != null) guest.transport.SendWorldSync(pkt);
+            if (__instance != null) __instance.Close();
             return false;
         }
 
@@ -1294,6 +1308,7 @@ namespace SlimeRancherMultiplayer
                 Location = key
             }.Encode();
             if (pkt != null) guest.transport.SendWorldSync(pkt);
+            if (__instance != null) __instance.Close();
             return false;
         }
 

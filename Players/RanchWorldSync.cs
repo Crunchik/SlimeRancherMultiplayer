@@ -19,6 +19,8 @@ namespace SlimeRancherMultiplayer
         private static readonly System.Reflection.FieldInfo DoorUiDoor = AccessTools.Field(typeof(AccessDoorUI), "door");
         private static readonly System.Reflection.FieldInfo PlotUiActivator = AccessTools.Field(typeof(LandPlotUI), "activator");
         private static readonly System.Reflection.FieldInfo DoorPurchaseField = AccessTools.Field(typeof(AccessDoor), "doorPurchase");
+        private static readonly System.Reflection.FieldInfo DoorLinkedField = AccessTools.Field(typeof(AccessDoor), "linkedDoors");
+        private static readonly System.Reflection.FieldInfo GateDoorField = AccessTools.Field(typeof(SlimeGateActivator), "gateDoor");
 
         private readonly Dictionary<string, byte> sentPods = new Dictionary<string, byte>();
         private readonly Dictionary<string, byte> sentSwitches = new Dictionary<string, byte>();
@@ -503,16 +505,17 @@ namespace SlimeRancherMultiplayer
                     var doorObj = AccessTools.Field(typeof(AccessDoorModel), "gameObj").GetValue(doorModel) as GameObject;
                     var door = doorObj == null ? null : doorObj.GetComponent<AccessDoor>();
                     if (door == null) return false;
+                    int cost = 0;
                     var purchase = DoorPurchaseField == null ? null : DoorPurchaseField.GetValue(door);
                     if (purchase != null)
                     {
                         var costField = AccessTools.Field(purchase.GetType(), "cost");
-                        int cost = costField == null ? 0 : (int)costField.GetValue(purchase);
-                        if (cost > 0)
-                        {
-                            if (scene.PlayerState.GetCurrency() < cost) return false;
-                            scene.PlayerState.SpendCurrency(cost);
-                        }
+                        if (costField != null) cost = (int)costField.GetValue(purchase);
+                    }
+                    if (cost > 0)
+                    {
+                        if (scene.PlayerState.GetCurrency() < cost) return false;
+                        scene.PlayerState.SpendCurrency(cost);
                     }
                     else
                     {
@@ -520,6 +523,13 @@ namespace SlimeRancherMultiplayer
                         if (!RanchSession.AllowDupe) scene.PlayerState.SpendKey();
                     }
                     door.CurrState = AccessDoor.State.OPEN;
+                    var linked = DoorLinkedField == null ? null : DoorLinkedField.GetValue(door) as AccessDoor[];
+                    if (linked != null)
+                    {
+                        foreach (var other in linked)
+                            if (other != null && other.CurrState != AccessDoor.State.OPEN)
+                                other.CurrState = AccessDoor.State.OPEN;
+                    }
                     return true;
                 }
                 case WorldSyncAction.RequestPodOpen:
@@ -680,6 +690,11 @@ namespace SlimeRancherMultiplayer
         internal static AccessDoor GetDoor(AccessDoorUI ui)
         {
             return ui == null || DoorUiDoor == null ? null : DoorUiDoor.GetValue(ui) as AccessDoor;
+        }
+
+        internal static AccessDoor GetGateDoor(SlimeGateActivator gate)
+        {
+            return gate == null || GateDoorField == null ? null : GateDoorField.GetValue(gate) as AccessDoor;
         }
 
         internal static LandPlot GetPlot(LandPlotUI ui)

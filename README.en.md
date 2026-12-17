@@ -1,6 +1,11 @@
-# Slime Rancher Multiplayer 0.9.25
+# Slime Rancher Multiplayer 0.9.26
 
 A network ranch preview for the original Slime Rancher. **F8** contains Ranch, Players, Chat and Settings pages. Supports full co-op playthrough from the Ranch to the Glass Desert: slimes, largos, breakable crates, toys, water, plort collectors/silos/feeders, gordos & keys, gates, pods, switches, puzzle slots, oases, map nodes, placed Slime Science gadgets, Slimepedia, and world progress.
+
+## Changes in 0.9.26
+
+- Hooked `SlimeGateActivator` so guests can unlock Slime Key Gates authoritatively through the host with proper key checks.
+- Fixed linked ranch expansion doors (`linkedDoors`) and auto-closing purchase UIs after guest plot/door requests.
 
 ## Changes in 0.9.25
 
@@ -48,7 +53,7 @@ Both players must use the same EXE. Protocol `srmp/14` requires the same version
 ## Install
 
 1. Install the original Windows Steam game. Build `20421381` was used for development.
-2. Each player opens the `0.9.25` version of `SlimeRancherMultiplayer-0.9.25.exe`. Press **Играть** in the Russian launcher. The launcher downloads SRML, creates a separate game copy, and uses `%LOCALAPPDATA%\SlimeRancherMultiplayer\multiplayer-profile` for mod saves.
+2. Each player opens the `0.9.26` version of `SlimeRancherMultiplayer-0.9.26.exe`. Press **Играть** in the Russian launcher. The launcher downloads SRML, creates a separate game copy, and uses `%LOCALAPPDATA%\SlimeRancherMultiplayer\multiplayer-profile` for mod saves.
 3. First launch needs about 2 GB on the system drive. Use the same EXE for subsequent launches. Manual installation requires [SRML 0.2.1c](https://github.com/SlimeRancherModding/SRML/releases/tag/v0.2.1), the mod folder under `SRML/Mods`, and a separate profile path with `-srmp-profile`.
 
 ## Mods
