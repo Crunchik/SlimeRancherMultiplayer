@@ -7,6 +7,6 @@ using System.Runtime.InteropServices;
 [assembly: AssemblyCompany("Slime Rancher Multiplayer Contributors")]
 [assembly: AssemblyProduct("Slime Rancher Multiplayer")]
 [assembly: AssemblyCopyright("Copyright (c) Slime Rancher Multiplayer Contributors")]
-[assembly: AssemblyVersion("0.9.27.0")]
-[assembly: AssemblyFileVersion("0.9.27.0")]
+[assembly: AssemblyVersion("0.9.28.0")]
+[assembly: AssemblyFileVersion("0.9.28.0")]
 [assembly: ComVisible(false)]

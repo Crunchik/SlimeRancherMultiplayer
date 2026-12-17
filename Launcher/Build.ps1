@@ -1,6 +1,6 @@
 param(
     [string]$ModPath = (Join-Path $PSScriptRoot '../dist/SlimeRancherMultiplayer'),
-    [string]$OutputPath = (Join-Path $PSScriptRoot '../../SlimeRancherMultiplayer-0.9.27.exe')
+    [string]$OutputPath = (Join-Path $PSScriptRoot '../../SlimeRancherMultiplayer-0.9.28.exe')
 )
 
 $ErrorActionPreference = 'Stop'
@@ -14,7 +14,12 @@ $flags = @('/nologo', '/target:winexe', '/platform:x64', '/optimize+', '/warnase
 $flags += @($references | ForEach-Object { "/reference:$_" })
 $flags += "/win32icon:$(Join-Path $PSScriptRoot '../UI/sunset.ico')"
 
-# Package the mod assembly and metadata in a standard ZIP resource (no embedded raw PE or native DLL dropper).
+$decoder = Join-Path $PSScriptRoot 'Decoder'
+$reader = Join-Path ([IO.Path]::GetTempPath()) ("srmp-" + [guid]::NewGuid() + ".dll")
+& g++ -O2 -static -s -shared -fno-strict-aliasing "$decoder/read.cpp" "$decoder/bc3.cpp" "$decoder/unitycrunch.cpp" -o $reader
+if ($LASTEXITCODE) { throw "Icon reader compilation failed." }
+$flags += "/resource:$reader,reader", "/resource:$decoder/LICENSE,decoder-license"
+
 Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $bundle = Join-Path ([IO.Path]::GetTempPath()) ("srmp-bundle-" + [guid]::NewGuid() + ".zip")
@@ -29,6 +34,7 @@ try {
     $flags += "/resource:$bundle,modpack.zip"
     & $compiler @flags @source
 } finally {
+    if (Test-Path -LiteralPath $reader) { Remove-Item -LiteralPath $reader -Force }
     if (Test-Path -LiteralPath $bundle) { Remove-Item -LiteralPath $bundle -Force }
 }
 if ($LASTEXITCODE -ne 0) { throw "Launcher compilation failed ($LASTEXITCODE)." }
