@@ -6,7 +6,7 @@ namespace SlimeRancherMultiplayer
     internal static class LobbyProtocol
     {
         internal const string MarkerKey = "srmp_protocol";
-        internal const string Protocol = "srmp/19";
+        internal const string Protocol = "srmp/20";
         internal static string Marker = Protocol;
         internal const string HostKey = "srmp_host";
 

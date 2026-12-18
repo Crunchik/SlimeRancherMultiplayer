@@ -339,6 +339,7 @@ namespace SlimeRancherMultiplayer
 
         private const float InterestDistanceSquared = 2500f;
         private readonly List<Candidate> nearby = new List<Candidate>();
+        private readonly int[] packetOffsets = new int[EntityFrame.MaxParts + 1];
         private readonly EntityState[] records = new EntityState[EntityFrame.Capacity];
         private readonly Dictionary<Identifiable.Id, GameObject> examples = new Dictionary<Identifiable.Id, GameObject>();
         private readonly Dictionary<long, Mirror> mirrors = new Dictionary<long, Mirror>();
@@ -626,6 +627,7 @@ namespace SlimeRancherMultiplayer
             nearby.Sort((a, b) => a.Distance.CompareTo(b.Distance));
             int count = 0;
             int rigCount = 0;
+            int rigBudget = EntityFrame.RigBudget(nearby.Count);
             foreach (Candidate candidate in nearby)
             {
                 Vector3 position = candidate.Transform.position;
@@ -639,9 +641,7 @@ namespace SlimeRancherMultiplayer
                 {
                     var app=candidate.Transform.GetComponentInChildren<SlimeAppearanceApplicator>();
                     if(app!=null && (int)app.SlimeExpression<=20)entry.Expression=(byte)app.SlimeExpression;
-                    // Keep every unreliable batch strictly below SteamNetworkingSockets' MTU (~1100-1200 bytes):
-                    // at most 4 rig poses (20 + 12*32 + 4*111 = 848 bytes max per packet).
-                    if (app != null && rigCount < 4 && candidate.Distance <= 256f)
+                    if (app != null && rigCount < rigBudget && candidate.Distance <= 256f)
                     {
                         entry.RigPose = SlimeReplicaRig.Capture(candidate.Transform, app);
                         if (entry.RigPose != null) rigCount++;
@@ -669,11 +669,12 @@ namespace SlimeRancherMultiplayer
             if (window.Delta && count==0) return;
             uint id=++window.Sequence;
             uint stamp=(uint)(now*1000f);
-            int parts = Mathf.Max(1, (count + EntityFrame.BatchSize - 1) / EntityFrame.BatchSize);
+            int parts = EntityFrame.Split(records, count, packetOffsets);
             for (int part = 0; part < parts; part++)
             {
-                int first = part * EntityFrame.BatchSize;
-                var packet = EntityFrame.Encode(session, id, part, parts, records, first, Mathf.Min(count - first, EntityFrame.BatchSize),stamp,reliable,region,window.Delta);
+                int first = packetOffsets[part];
+                int size = packetOffsets[part + 1] - first;
+                var packet = EntityFrame.Encode(session, id, part, parts, records, first, size, stamp, reliable, region, window.Delta);
                 send(packet);
             }
         }

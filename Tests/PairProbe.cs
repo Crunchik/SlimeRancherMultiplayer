@@ -18,6 +18,66 @@ namespace SlimeRancherMultiplayer
         private int receivedSnapshots;
         private bool sentCapture;
 
+        private readonly RanchWorldSync probeWorld = new RanchWorldSync();
+
+        // Advance only the isolated test profile. The game's own trackers must
+        // schedule each message after progress and prior reading prerequisites.
+        private static void AdvanceStory(SceneContext scene)
+        {
+            var director = scene.ProgressDirector;
+            var trackers = (System.Collections.IDictionary)HarmonyLib.AccessTools.Field(
+                typeof(ProgressDirector), "delayedProgressTrackerDict").GetValue(director);
+            var model = scene.GameModel.GetProgressModel();
+            var world = scene.GameModel.GetWorldModel();
+            double originalTime = world.worldTime;
+            try
+            {
+                for (int i = 1; i <= 12; i++)
+                {
+                    string key = i == 12 ? "hobson_1" : "casey_" + i;
+                    var id = (ProgressDirector.ProgressTrackerId)Enum.Parse(typeof(ProgressDirector.ProgressTrackerId), key, true);
+                    object tracker = trackers[id];
+                    var type = tracker.GetType();
+                    var required = (ProgressDirector.ProgressType[])HarmonyLib.AccessTools.Field(type, "progressTypes").GetValue(tracker);
+                    var counts = (int[])HarmonyLib.AccessTools.Field(type, "progressCounts").GetValue(tracker);
+                    for (int j = 0; j < required.Length; j++)
+                        if (director.GetProgress(required[j]) < counts[j]) director.SetProgress(required[j], counts[j]);
+                    HarmonyLib.AccessTools.Method(type, "CheckReady").Invoke(tracker, null);
+                    double due = model.GetDelayedProgressTime(id);
+                    if (double.IsInfinity(due)) throw new Exception("Story locked at " + key);
+                    world.worldTime = Math.Max(world.worldTime, due + 1);
+                    HarmonyLib.AccessTools.Method(type, "Update").Invoke(tracker, null);
+                    var mail = scene.GameModel.GetMailModel().allMail.Find(m => m.key == key);
+                    if (mail == null) throw new Exception("Missing letter " + key);
+                    scene.MailDirector.MarkRead(mail);
+                    Debug.Log("[PAIR] native mail " + key + " after " + required[0]);
+                }
+            }
+            finally { world.worldTime = originalTime; }
+        }
+
+        private void VerifyStory(SceneContext scene)
+        {
+            var mail = scene.GameModel.GetMailModel().allMail;
+            int count = mail.FindAll(m => WorldSyncFrame.IsStoryMail(m.key)).Count;
+            var final = mail.Find(m => m.key == "casey_11");
+            if (count != 12 || final == null || final.read)
+                throw new Exception("Story mail mismatch: " + count);
+            var prefabs = Resources.FindObjectsOfTypeAll<MailUI>();
+            if (prefabs.Length == 0) throw new Exception("Ranch mailbox UI missing");
+            var ui = UnityEngine.Object.Instantiate(prefabs[0]);
+            ui.gameObject.SetActive(true);
+            HarmonyLib.AccessTools.Method(typeof(MailUI), "Select").Invoke(ui, new object[] { final });
+            if (!final.read || !(bool)HarmonyLib.AccessTools.Field(typeof(ProgressDirector), "readyForCredits").GetValue(scene.ProgressDirector))
+                throw new Exception("Final letter did not queue credits");
+            scene.ProgressDirector.NoteReturnedToRanch();
+            var credits = UnityEngine.Object.FindObjectOfType<CreditsUI>();
+            if (credits == null) throw new Exception("Missing story credits");
+            credits.gameObject.SetActive(false);
+            ui.gameObject.SetActive(false);
+            Debug.Log("[PAIR] 12 unique story letters, final read, credits UI created");
+        }
+
         private bool harvestPair;
         private Vector3 cropEye;
         private RemoteAvatar cropGuest;
@@ -65,6 +125,7 @@ namespace SlimeRancherMultiplayer
                 nextPair=now+.074f;
                 if(source)
                 {
+                    probeWorld.SendStoryMail(scene, 41, true, true, PairSend);
                     PairSend(WorldFrame.Encode(new WorldFrame {Session=41,Kind=WorldMessage.Pose,
                         X=cropEye.x,Y=cropEye.y,Z=cropEye.z}));
                     probeMirrors.BuildSnapshot(scene,41,2,cropEye,PairSend,true);
@@ -88,6 +149,12 @@ namespace SlimeRancherMultiplayer
                 byte[] packet;
                 try {packet=pair.Receive(ref remote);}
                 catch(SocketException e){if(e.SocketErrorCode==SocketError.ConnectionReset)continue;throw;}
+                WorldSyncFrame story;
+                if (!source && WorldSyncFrame.TryDecode(packet, false, out story) && story.Session == 41)
+                {
+                    probeWorld.ReceiveHostState(scene, story);
+                    continue;
+                }
                 EntityFrame snap;
                 if(!source && EntityFrame.TryDecode(packet,out snap) && snap.Session==41)
                 {
@@ -120,6 +187,7 @@ namespace SlimeRancherMultiplayer
                     probeMirrors.Collect(f.Actor,scene);
                     if(ammo.GetCount(Identifiable.Id.CARROT_VEGGIE)==1 && ammo.GetCount(Identifiable.Id.POGO_FRUIT)==1)
                     {
+                        VerifyStory(scene);
                         for(int j=0;j<3;j++)PairSend(WorldFrame.Encode(new WorldFrame{Session=41,Kind=WorldMessage.Baseline}));
                         pair.Close();
                         EndSmoke(true,"[PAIR] carrot from above, pogo from below, requests="+cropRequests+" omitted="+cropRequests/4);
@@ -161,7 +229,11 @@ namespace SlimeRancherMultiplayer
                 pair.Connect(IPAddress.Loopback,source?port+1:port);
                 // Windows reports ICMP resets until the other game has finished loading.
                 harvestPair=Array.IndexOf(args,"-srmp-harvest-pair")>=0;
-                if (harvestPair && source) StartCoroutine(PlaceProduce(scene));
+                if (harvestPair && source)
+                {
+                    AdvanceStory(scene);
+                    StartCoroutine(PlaceProduce(scene));
+                }
                 if(source && !harvestPair)
                 {
                     testId=Identifiable.GetActorId(smokeHen);
@@ -198,6 +270,12 @@ namespace SlimeRancherMultiplayer
                 byte[] packet;
                 try {packet=pair.Receive(ref remote);}
                 catch(SocketException e){if(e.SocketErrorCode==SocketError.ConnectionReset)continue;throw;}
+                WorldSyncFrame story;
+                if (!source && WorldSyncFrame.TryDecode(packet, false, out story) && story.Session == 41)
+                {
+                    probeWorld.ReceiveHostState(scene, story);
+                    continue;
+                }
                 EntityFrame snap;
                 if(!source && EntityFrame.TryDecode(packet,out snap) && snap.Session==41)
                 {

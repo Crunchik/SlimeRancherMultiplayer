@@ -3,7 +3,7 @@ using System.IO;
 
 namespace SlimeRancherMultiplayer
 {
-    internal enum WorldMessage : byte { Offer = 2, Stop = 3, Pose = 4, Clock = 6, Pull = 7, Ready = 9, Baseline = 10, Inventory = 11, Release = 12, Currency = 14, Refresh = 15, TutorialShot = 18, TutorialCorral = 19, LaunchHeld = 20, DropHeld = 21, AirBurst = 22, TakeLiquid = 23, WaterSpray = 24 }
+    internal enum WorldMessage : byte { Offer = 2, Stop = 3, Pose = 4, Clock = 6, Pull = 7, Ready = 9, Baseline = 10, Inventory = 11, Release = 12, Currency = 14, Refresh = 15, TutorialShot = 18, TutorialCorral = 19, LaunchHeld = 25, DropHeld = 21, AirBurst = 22, TakeLiquid = 23, WaterSpray = 26 }
 
     internal static class PoseFlags
     {

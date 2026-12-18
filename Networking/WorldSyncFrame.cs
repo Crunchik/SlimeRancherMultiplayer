@@ -24,7 +24,8 @@ namespace SlimeRancherMultiplayer
         RequestPlotClear = 15,
         RequestPlotTake = 16,
         RequestMapUnlock = 18,
-        RequestFeederSpeed = 19
+        RequestFeederSpeed = 19,
+        StoryMail = 20
     }
 
     internal struct WorldSyncFrame
@@ -49,7 +50,15 @@ namespace SlimeRancherMultiplayer
         internal static bool IsHostState(WorldSyncAction action)
         {
             return (action >= WorldSyncAction.PodState && action <= WorldSyncAction.GadgetSite)
-                || action == WorldSyncAction.PlotFeederSpeed;
+                || action == WorldSyncAction.PlotFeederSpeed
+                || action == WorldSyncAction.StoryMail;
+        }
+
+        internal static bool IsStoryMail(string key)
+        {
+            if (key == "hobson_1" || key == "casey_10" || key == "casey_11") return true;
+            return key != null && key.Length == 7 && key.StartsWith("casey_", StringComparison.Ordinal)
+                && key[6] >= '1' && key[6] <= '9';
         }
 
         internal byte[] Encode()
@@ -94,6 +103,8 @@ namespace SlimeRancherMultiplayer
                 for (int i = 0; i < text.Length; i++)
                     if (text[i] < 32 || text[i] == 127) return false;
                 frame.Location = len > 0 ? Encoding.UTF8.GetString(text) : "";
+                if (frame.Action == WorldSyncAction.StoryMail)
+                    return IsStoryMail(frame.Location) && frame.State == 0 && frame.Value == 0 && frame.Extra == 0;
                 if (frame.Action != WorldSyncAction.PediaUnlock && frame.Action != WorldSyncAction.ProgressSet &&
                     frame.Action != WorldSyncAction.DupeSetting && frame.Action != WorldSyncAction.RequestMapUnlock &&
                     frame.Location.Length == 0)

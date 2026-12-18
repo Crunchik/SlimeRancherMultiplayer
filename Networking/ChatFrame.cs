@@ -6,7 +6,7 @@ namespace SlimeRancherMultiplayer
 {
     internal static class ChatFrame
     {
-        private const byte MessageKind = 1;
+        internal const byte MessageKind = 1;
         private const int HeaderSize = 9;
         internal const int MaximumSize = HeaderSize + 384;
         internal const int MaximumCharacters = 180;

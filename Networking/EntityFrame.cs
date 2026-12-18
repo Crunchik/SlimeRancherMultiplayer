@@ -18,6 +18,34 @@ namespace SlimeRancherMultiplayer
         internal const byte Kind = 5;
         internal const int BatchSize = 12;
         internal const int MaxParts = 16;
+        internal const int RigsPerPacket = 6;
+
+        // A short packet can leave up to six slots unused. Reserve that space
+        // before capture so even the densest snapshot fits the four-bit part index.
+        internal static int RigBudget(int actorCount)
+        {
+            int spare = Math.Max(0, Capacity - actorCount);
+            return RigsPerPacket * (1 + Math.Min(2, spare / (BatchSize - RigsPerPacket)));
+        }
+
+        internal static int Split(EntityState[] records, int count, int[] offsets)
+        {
+            int parts = 1;
+            int rigs = 0;
+            offsets[0] = 0;
+            for (int i = 0; i < count; i++)
+            {
+                bool hasRig = records[i].RigPose != null;
+                if (i - offsets[parts - 1] == BatchSize || (hasRig && rigs == RigsPerPacket))
+                {
+                    offsets[parts++] = i;
+                    rigs = 0;
+                }
+                if (hasRig) rigs++;
+            }
+            offsets[parts] = count;
+            return parts;
+        }
         internal const int Capacity = BatchSize * MaxParts;
         private const int HeaderSize = 20;
         private const int RecordSize = 32;
@@ -88,7 +116,8 @@ namespace SlimeRancherMultiplayer
                 if (delta && (reliable || count == 0)) return false;
                 parts &= 63;
                 if (session == 0 || parts < 1 || parts > MaxParts || part >= parts || count > BatchSize
-                    || (part < parts - 1 && count != BatchSize) || bytes.Length < HeaderSize + count * RecordSize || bytes.Length > MaximumSize) return false;
+                    || bytes.Length < HeaderSize + count * RecordSize || bytes.Length > MaximumSize) return false;
+                int rigs = 0;
                 var records = new EntityState[count];
                 for (int i = 0; i < count; i++)
                 {
@@ -99,12 +128,17 @@ namespace SlimeRancherMultiplayer
                         VX = reader.ReadSByte() / 4f, VY = reader.ReadSByte() / 4f, VZ = reader.ReadSByte() / 4f };
                     byte rig = reader.ReadByte();
                     if (rig > 1 || (rig == 1 && reader.BaseStream.Position + RigPoseSize > reader.BaseStream.Length)) return false;
-                    if (rig == 1) state.RigPose = reader.ReadBytes(RigPoseSize);
+                    if (rig == 1)
+                    {
+                        rigs++;
+                        state.RigPose = reader.ReadBytes(RigPoseSize);
+                    }
                     state.PullBlocked=(state.Expression&128)!=0;
                     state.Expression&=127;
                     if (!IsValid(state)) return false;
                     records[i] = state;
                 }
+                if (part < parts - 1 && count != BatchSize && rigs != RigsPerPacket) return false;
                 if (reader.BaseStream.Position != reader.BaseStream.Length) return false;
                 frame = new EntityFrame { Session = session, Sequence = sequence, Stamp = stamp, Part = part, Parts = parts, Reliable = reliable, Delta = delta, Region=region, Records = records };
                 return true;

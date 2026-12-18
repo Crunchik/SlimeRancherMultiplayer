@@ -1202,7 +1202,7 @@ namespace SlimeRancherMultiplayer
                 if (!touched) continue;
                 scene.PlayerState.AddKey();
                 if (key.pickupFX != null) SRBehaviour.SpawnAndPlayFX(key.pickupFX, keyPos, Quaternion.identity);
-                UnityEngine.Object.Destroy(key.gameObject);
+                Destroyer.DestroyActor(key.gameObject, "SRMP guest key pickup", false);
             }
         }
 

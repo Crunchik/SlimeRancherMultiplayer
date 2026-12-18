@@ -3,6 +3,31 @@ using SlimeRancherMultiplayer;
 
 internal static class LobbyProtocolTests
 {
+    private static void CheckRigBatches()
+    {
+        var actors = new EntityState[EntityFrame.Capacity];
+        var offsets = new int[EntityFrame.MaxParts + 1];
+        var pose = new byte[EntityFrame.RigPoseSize];
+        for (int count = 0; count <= actors.Length; count++)
+        {
+            for (int i = 0; i < count; i++)
+                actors[i] = new EntityState { Id = i + 2, Species = 16, RigPose = i < EntityFrame.RigBudget(count) ? pose : null };
+            int parts = EntityFrame.Split(actors, count, offsets);
+            int next = 0;
+            for (int part = 0; part < parts; part++)
+            {
+                var bytes = EntityFrame.Encode(1, 1, part, parts, actors, offsets[part], offsets[part+1] - offsets[part]);
+                EntityFrame frame;
+                if (bytes.Length > 1100 || !EntityFrame.TryDecode(bytes, out frame))
+                    throw new Exception("Invalid packed slime packet");
+                foreach (var actor in frame.Records)
+                    if (actor.Id != next++ + 2) throw new Exception("Actor lost or duplicated");
+            }
+            if (next != count) throw new Exception("Incomplete actor list");
+        }
+        Check(EntityFrame.RigBudget(18) >= 18, "crowded slime packets fit the network budget");
+    }
+
     private static void Main()
     {
         ulong lobby;
@@ -261,6 +286,14 @@ internal static class LobbyProtocolTests
         Check(WorldFrame.TryDecode(WorldFrame.Encode(tank),out restored) && restored.Z==1,"release");
         tank.X=float.NaN;
         Check(!WorldFrame.TryDecode(WorldFrame.Encode(tank),out restored),"invalid aim");
+        var kinds = new System.Collections.Generic.HashSet<byte> {
+            ChatFrame.MessageKind, DoorFrame.Kind, DoorFrame.GordoKind, DoorFrame.FeedKind,
+            TeamFrame.Kind, EntityFrame.Kind, PlotFrame.Kind, WorldSyncFrame.Kind
+        };
+        foreach (WorldMessage message in Enum.GetValues(typeof(WorldMessage)))
+            if (!kinds.Add((byte)message)) throw new Exception("Packet routing conflict: " + message);
+        Check(kinds.Count == Enum.GetValues(typeof(WorldMessage)).Length + 8, "unique dispatch bytes");
+        CheckRigBatches();
         var records = new EntityState[13];
         for (int i = 0; i < records.Length; i++) records[i] = new EntityState { Id = 120 + i, Species = 16, X = i + 0.25f };
         EntityFrame first, second;
@@ -346,9 +379,14 @@ internal static class LobbyProtocolTests
         Check(WorldSyncFrame.TryDecode(gadget.Encode(), false, out synced) && synced.Action == WorldSyncAction.GadgetSite && synced.Value == 100, "gadget site sync round trip");
         var mapReq = new WorldSyncFrame { Session = 7, Action = WorldSyncAction.RequestMapUnlock, Value = 3 };
         Check(WorldSyncFrame.TryDecode(mapReq.Encode(), true, out synced) && synced.Action == WorldSyncAction.RequestMapUnlock && synced.Value == 3, "guest map unlock request round trip");
+        var letter = new WorldSyncFrame { Session = 7, Action = WorldSyncAction.StoryMail, Location = "casey_11" };
+        Check(WorldSyncFrame.TryDecode(letter.Encode(), false, out synced) && synced.Location == "casey_11", "final letter delivered");
+        Check(!WorldSyncFrame.TryDecode(letter.Encode(), true, out synced), "guest cannot issue story mail");
+        letter.Location = "casey_12";
+        Check(!WorldSyncFrame.TryDecode(letter.Encode(), false, out synced), "unknown story letter rejected");
         var feederSpd = new WorldSyncFrame { Session = 7, Action = WorldSyncAction.PlotFeederSpeed, Location = "plot01", State = 2 };
         Check(WorldSyncFrame.TryDecode(feederSpd.Encode(), false, out synced) && synced.Action == WorldSyncAction.PlotFeederSpeed && synced.State == 2, "feeder speed sync round trip");
-        Console.WriteLine("PASS 56 world and actor protocol checks");
+        Console.WriteLine("PASS 61 world and actor protocol checks");
     }
 
     private static void CheckChatFrames()

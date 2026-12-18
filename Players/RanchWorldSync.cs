@@ -26,6 +26,7 @@ namespace SlimeRancherMultiplayer
         private readonly Dictionary<string, byte> sentSwitches = new Dictionary<string, byte>();
         private readonly Dictionary<string, byte> sentSlots = new Dictionary<string, byte>();
         private readonly Dictionary<string, byte> sentOases = new Dictionary<string, byte>();
+        private readonly HashSet<string> sentMail = new HashSet<string>();
         private readonly HashSet<int> sentPedia = new HashSet<int>();
         private readonly Dictionary<int, int> sentProgress = new Dictionary<int, int>();
         private readonly Dictionary<string, ulong> sentPlotSlots = new Dictionary<string, ulong>();
@@ -48,6 +49,7 @@ namespace SlimeRancherMultiplayer
             sentSlots.Clear();
             sentOases.Clear();
             sentPedia.Clear();
+            sentMail.Clear();
             sentProgress.Clear();
             sentPlotSlots.Clear();
             sentFeederSpeed.Clear();
@@ -69,9 +71,26 @@ namespace SlimeRancherMultiplayer
             return obj != null && obj.activeInHierarchy;
         }
 
+        // A guest must read the final letter locally for MailUI to queue the credits.
+        // Never copy the host's read flag or mark an existing letter unread again.
+        internal void SendStoryMail(SceneContext scene, ulong session, bool refresh, bool unicast, Action<byte[]> send)
+        {
+            var mailbox = scene.GameModel.GetMailModel();
+            if (mailbox == null || mailbox.allMail == null) return;
+            foreach (var mail in mailbox.allMail)
+            {
+                if (!WorldSyncFrame.IsStoryMail(mail.key)) continue;
+                if (!unicast && !refresh && sentMail.Contains(mail.key)) continue;
+                var frame = new WorldSyncFrame { Session = session, Action = WorldSyncAction.StoryMail, Location = mail.key };
+                send(frame.Encode());
+                if (!unicast) sentMail.Add(mail.key);
+            }
+        }
+
         internal void SendChanged(SceneContext scene, SteamPeerConnections transport, ulong session, bool refresh)
         {
             if (scene == null || scene.GameModel == null) return;
+            SendStoryMail(scene, session, refresh, false, transport.SendWorldSync);
             foreach (var entry in scene.GameModel.AllPods())
             {
                 if (entry.Value == null) continue;
@@ -199,6 +218,7 @@ namespace SlimeRancherMultiplayer
         internal void SendAllTo(SceneContext scene, SteamPeerConnections transport, ulong steamId, ulong session)
         {
             if (scene == null || scene.GameModel == null) return;
+            SendStoryMail(scene, session, true, true, packet => transport.SendWorldSyncTo(steamId, packet));
             foreach (var entry in scene.GameModel.AllPods())
             {
                 if (entry.Value == null || entry.Value.state != TreasurePod.State.OPEN) continue;
@@ -290,6 +310,10 @@ namespace SlimeRancherMultiplayer
             if (scene == null || scene.GameModel == null) return;
             switch (frame.Action)
             {
+                case WorldSyncAction.StoryMail:
+                    if (scene.MailDirector != null && WorldSyncFrame.IsStoryMail(frame.Location))
+                        scene.MailDirector.SendMailIfExists(MailDirector.Type.PERSONAL, frame.Location);
+                    break;
                 case WorldSyncAction.PodState:
                     if (!ApplyPod(scene, frame.Location, frame.State)) pendingPods[frame.Location] = frame.State;
                     else pendingPods.Remove(frame.Location);
